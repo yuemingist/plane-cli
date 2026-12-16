@@ -233,6 +233,13 @@ func settingsError(cmd *cobra.Command, err error) error {
 
 func effectiveSettings(cmd *cobra.Command) (config.Resolved, error) {
 	flags := settingFlags(cmd)
+	if localMode() {
+		r, err := config.ResolveLocal(flags, os.Getenv)
+		if err != nil {
+			return r, settingsError(cmd, err)
+		}
+		return r, nil
+	}
 	if cmd.Annotations["transport"] == "storage" {
 		// Signed storage destinations do not require a configured Plane API origin.
 		flags["base-url"] = "http://storage.invalid"
@@ -258,6 +265,9 @@ func effectiveSettings(cmd *cobra.Command) (config.Resolved, error) {
 }
 
 func effectiveAPIVersion(cmd *cobra.Command) (string, error) {
+	if localMode() {
+		return "v1", nil
+	}
 	flags := settingFlags(cmd)
 	version, explicit := flags["api-version"]
 	if !explicit {

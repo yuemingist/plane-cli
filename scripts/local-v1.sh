@@ -1,0 +1,36 @@
+#!/bin/sh
+# From the repository root. Only 'prepare' uses the network; it mounts no source.
+set -eu
+image=golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+mkdir -p .bin/mod .bin/cache .bin/out
+# Native smoke uses an empty environment and the macOS sandbox. It never
+# falls back to a direct execution if the sandbox or profile is unavailable.
+case "${1:-}" in
+  native|native-test)
+    ulimit -c 0
+    exec env -i PATH=/usr/bin:/bin "$(command -v python3)" -I -S scripts/local-v1-darwin.py "$@" </dev/null ;;
+esac
+if [ "${1:-}" = prepare ]; then
+  docker pull "$image"
+  exec docker run --rm --cap-drop ALL --security-opt no-new-privileges -e GOTOOLCHAIN=local -e HOME=/tmp/home \
+    -v "$PWD/go.mod:/src/go.mod:ro" -v "$PWD/go.sum:/src/go.sum:ro" -v "$PWD/.bin/mod:/go/pkg/mod" -w /src "$image" \
+    sh -ec 'go mod download; go mod verify' </dev/null
+fi
+exec docker run --rm --pull=never --network none --cap-drop ALL --security-opt no-new-privileges \
+  -e GOTOOLCHAIN=local -e GOPROXY=off -e HOME=/tmp/home -e GOCACHE=/cache \
+  -v "$PWD:/src:ro" -v "$PWD/.bin/mod:/go/pkg/mod:ro" -v "$PWD/.bin/cache:/cache" -v "$PWD/.bin/out:/out" \
+  -w /src "$image" sh -ec '
+    mkdir -m 700 /tmp/home
+    case "$1" in
+      build|darwin)
+        target=/out/plane-cli
+        if [ "$1" = darwin ]; then
+          export GOOS=darwin GOARCH=arm64 CGO_ENABLED=0
+          target=/out/plane-cli-darwin-arm64
+        fi
+        go build -mod=readonly -ldflags "-X github.com/foae/plane-cli/v2/internal/cli.localOnly=1" -o "$target" ./cmd/plane-cli ;;
+      test) go test -mod=readonly -count=1 -timeout=20m ./... ;;
+      focused) go test -mod=readonly -count=1 -run "^TestLocalV1" -v ./internal/cli ;;
+      run) shift; export PLANE_CLI_LOCAL_BASE_URL=http://127.0.0.1:8000 PLANE_CLI_LOCAL_WORKSPACE=demo PLANE_CLI_LOCAL_PROJECT=11111111-1111-4111-8111-111111111111; exec /out/plane-cli "$@" ;;
+      *) echo "expected prepare/build/darwin/test/focused/run/native/native-test" >&2; exit 2 ;;
+    esac' sh "$@" </dev/null

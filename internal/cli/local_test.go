@@ -1,0 +1,232 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/foae/plane-cli/v2/internal/config"
+	"github.com/foae/plane-cli/v2/internal/spec"
+	"github.com/spf13/cobra"
+)
+
+const (
+	approved    = "11111111-1111-4111-8111-111111111111"
+	item        = "22222222-2222-4222-8222-222222222222"
+	projects    = "/api/v1/workspaces/demo/projects/"
+	projectPath = projects + approved + "/"
+	items       = projectPath + "work-items/"
+	searchArgs  = "work-item search --project-id " + approved + " --workspace-search false --search 中文 --limit 5"
+	sample      = `{"id":"` + item + `","name":"中文","sequence_id":23,"project_id":"` + approved + `"}`
+	lastPage    = `{"results":[` + sample + `],"next_page_results":false,"next_cursor":"1:2:0"}`
+	canary      = "synthetic-mock-only-key"
+)
+
+func localFixture(t *testing.T, handler http.HandlerFunc) spec.Catalog {
+	t.Helper()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		handler(w, r)
+	}))
+	t.Cleanup(s.Close)
+	t.Setenv("PLANE_CLI_LOCAL", "1")
+	t.Setenv("PLANE_CLI_LOCAL_WORKSPACE", "demo")
+	t.Setenv("PLANE_CLI_LOCAL_PROJECT", approved)
+	t.Setenv("PLANE_CLI_LOCAL_BASE_URL", s.URL)
+	t.Setenv("PLANE_CLI_API_KEY", canary)
+	t.Setenv("PLANE_CLI_CONFIG_DIR", t.TempDir())
+	return workItemCatalog(t)
+}
+
+func localInvoke(t *testing.T, c spec.Catalog, args []string, want int) string {
+	t.Helper()
+	code, out, diagnostic := invoke(t, c, args, nil)
+	if code != want || strings.Contains(out+diagnostic, canary) {
+		t.Fatalf("%v exit %d; expected %d; diagnostic %s", args, code, want, diagnostic)
+	}
+	if want == 0 {
+		if diagnostic != "" || !json.Valid([]byte(out)) || !strings.Contains(out, `"status":"completed"`) {
+			t.Fatalf("unexpected output %q %q", out, diagnostic)
+		}
+	} else if out != "" || !json.Valid([]byte(diagnostic)) || !strings.Contains(diagnostic, `"error"`) {
+		t.Fatalf("unexpected failure output %q %q", out, diagnostic)
+	}
+	return out
+}
+
+func TestLocalV1Reads(t *testing.T) {
+	for _, tt := range []struct{ args, path, query, body string }{
+		{"project list", projects, "", `{"results":[{"id":"` + approved + `","name":"中文"}],"next_page_results":false}`},
+		{"work-item list --scope project --per-page 1", items, "per_page=1", lastPage},
+		{"work-item get --id " + item, items + item + "/", "", sample},
+		{searchArgs, "/api/v1/workspaces/demo/work-items/search/", "limit=5&project_id=" + approved + "&search=" + url.QueryEscape("中文") + "&workspace_search=false", `{"issues":[` + sample + `]}`},
+		{"work-item-comment list --work-item " + item, items + item + "/comments/", "", lastPage},
+		{"cycle list", projectPath + "cycles/", "", lastPage},
+		{"cycle list --cycle-view current", projectPath + "cycles/", "cycle_view=current", `[` + sample + `]`},
+		{"module list", projectPath + "modules/", "", lastPage},
+	} {
+		t.Run(tt.args, func(t *testing.T) {
+			var calls atomic.Int32
+			c := localFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.Method != "GET" || r.URL.Path != tt.path || r.URL.RawQuery != tt.query || r.Header.Get("X-Api-Key") != canary || r.ContentLength != 0 {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL)
+				}
+				fmt.Fprint(w, tt.body)
+			})
+			out := localInvoke(t, c, strings.Fields(tt.args), 0)
+			if calls.Load() != 1 || !strings.Contains(out, "中文") || !strings.Contains(out, `"api_version":"v1"`) {
+				t.Fatal(out)
+			}
+		})
+	}
+}
+
+func TestLocalV1Denials(t *testing.T) {
+	var calls atomic.Int32
+	c := localFixture(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(500) })
+	for _, d := range c.Commands {
+		if !d.Local && d.SideEffect != "read" && d.SideEffect != "none" {
+			localInvoke(t, c, append(append([]string{}, d.Path...), "--yes"), 7)
+		}
+	}
+	for _, args := range []string{"auth login", "project-page list", "workspace-page list", "work-item advanced-search", "commands --api-version v2", "work-item list --api-version=v2 --help", "schema work-item create", "update check"} {
+		localInvoke(t, c, strings.Fields(args), 7)
+	}
+	for _, args := range []string{"project list --all", "module list --all --max-pages 11", "cycle list --cycle-view current --all --max-pages 2", "work-item list --scope workspace", "project list --fields id", "work-item get --id ABC-1", strings.Replace(searchArgs, approved, item, 1), strings.Replace(searchArgs, "false", "true", 1), strings.Replace(searchArgs, "5", "0", 1), "work-item search --search x"} {
+		localInvoke(t, c, strings.Fields(args), 2)
+	}
+	blank := strings.Fields(searchArgs)
+	blank[7] = "  "
+	localInvoke(t, c, blank, 2)
+	for _, args := range []string{"project list --base-url http://127.0.0.1:1", "project list --workspace other", "module list --project " + item} {
+		localInvoke(t, c, strings.Fields(args), 1)
+	}
+	t.Setenv("PLANE_CLI_API_KEY", "")
+	localInvoke(t, c, []string{"project", "list"}, 3)
+	localInvoke(t, c, []string{"project", "list", "--dry-run"}, 0)
+	t.Setenv("PLANE_CLI_LOCAL_BASE_URL", "https://plane.invalid")
+	localInvoke(t, c, []string{"project", "list"}, 1)
+	if calls.Load() != 0 {
+		t.Fatal("blocked invocation reached mock")
+	}
+}
+
+func TestLocalV1Discovery(t *testing.T) {
+	c := localFixture(t, func(w http.ResponseWriter, r *http.Request) { t.Error("offline command sent request") })
+	for _, args := range []string{"commands", "schema work-item list", "schema commands", "schema work-item search"} {
+		out := localInvoke(t, c, strings.Fields(args), 0)
+		for _, denied := range []string{"v2", "advanced-search", "create", "auth-mode", "expand", "project-page"} {
+			if strings.Contains(out, denied) {
+				t.Fatalf("unexpected %s: %s", denied, out)
+			}
+		}
+	}
+	code, out, diagnostic := invoke(t, c, []string{"work-item", "list", "--help"}, nil)
+	if code != 0 || diagnostic != "" || strings.Contains(out, "v2") || !strings.Contains(out, "v1") {
+		t.Fatal(out, diagnostic)
+	}
+}
+
+func TestLocalV1FinalRequest(t *testing.T) {
+	r := config.Resolved{Connection: config.Connection{Workspace: "demo", Project: approved, BaseURL: "http://127.0.0.1:8000"}}
+	root, group, list := &cobra.Command{Use: "plane-cli"}, &cobra.Command{Use: "project"}, &cobra.Command{Use: "list"}
+	root.AddCommand(group)
+	group.AddCommand(list)
+	valid := r.BaseURL + projects
+	if checkLocalRequest(list, r, "GET", valid, nil) != nil {
+		t.Fatal("approved path rejected")
+	}
+	for _, target := range []string{valid + "?expand=members", valid + "extra/", r.BaseURL + "/api/v2/workspaces/demo/projects/", "https://plane.invalid" + projects} {
+		if checkLocalRequest(list, r, "GET", target, nil) == nil {
+			t.Error("unapproved final URL")
+		}
+	}
+	if checkLocalRequest(list, r, "POST", valid, nil) == nil || checkLocalRequest(list, r, "GET", valid, []byte("{}")) == nil {
+		t.Error("accepted write or body")
+	}
+}
+
+func TestLocalV1Table(t *testing.T) {
+	c := localFixture(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, lastPage) })
+	code, out, diag := invoke(t, c, strings.Fields("work-item list --scope project --output table"), nil)
+	if code != 0 || diag != "" || !strings.Contains(out, "中文") || !strings.Contains(out, "SEQUENCE_ID") {
+		t.Fatal(code, out, diag)
+	}
+}
+
+func TestLocalV1Pages(t *testing.T) {
+	for _, tt := range []struct {
+		name, second string
+		code         int
+	}{
+		{"last", lastPage, 0},
+		{"repeat", `{"results":[],"next_page_results":true,"next_cursor":"1:1:0"}`, 5},
+		{"malformed", `{"results":null,"next_page_results":false}`, 5},
+		{"cross-project", strings.Replace(lastPage, approved, item, 1), 5},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			c := localFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" || r.URL.Path != items {
+					t.Error(r.URL)
+				}
+				if calls.Add(1) == 1 {
+					fmt.Fprint(w, `{"results":[`+sample+`],"next_page_results":true,"next_cursor":"1:1:0"}`)
+					return
+				}
+				if r.URL.Query().Get("cursor") != "1:1:0" {
+					t.Error(r.URL)
+				}
+				fmt.Fprint(w, tt.second)
+			})
+			out := localInvoke(t, c, strings.Fields("work-item list --scope project --all --max-pages 2"), tt.code)
+			if calls.Load() != 2 || (tt.code == 0 && strings.Count(out, "中文") != 2) {
+				t.Fatal(out)
+			}
+		})
+	}
+}
+
+func TestLocalV1Errors(t *testing.T) {
+	for _, tt := range []struct {
+		status, code int
+		body         string
+	}{
+		{401, 3, canary}, {403, 3, canary}, {404, 5, canary}, {429, 5, canary}, {503, 5, canary}, {302, 5, canary}, {200, 5, "not JSON"},
+		{200, 5, `{"issues":[` + sample + `,` + strings.Replace(sample, approved, item, 1) + `]}`},
+		{200, 5, `{"issues":[` + sample + `],"extra":"` + canary + `"}`},
+		{200, 5, `{"issues":[` + sample + `],"extra":"synthetic-mock-only-\u006bey"}`},
+		{200, 5, `{"results":[]}`}, {200, 5, `{"issues":null}`}, {200, 0, `{"issues":[]}`}, {0, 4, ""},
+	} {
+		t.Run(fmt.Sprint(tt.status), func(t *testing.T) {
+			var calls atomic.Int32
+			c := localFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if tt.status == 0 {
+					time.Sleep(150 * time.Millisecond)
+					return
+				}
+				if tt.status == 302 {
+					w.Header().Set("Location", "/not-allowed")
+				}
+				w.WriteHeader(tt.status)
+				fmt.Fprint(w, tt.body)
+			})
+			args := strings.Fields(searchArgs)
+			if tt.status == 0 {
+				args = append(args, "--request-timeout", "50ms")
+			}
+			localInvoke(t, c, args, tt.code)
+			if calls.Load() != 1 {
+				t.Fatal("unexpected retry or redirect")
+			}
+		})
+	}
+}
