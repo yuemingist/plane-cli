@@ -71,7 +71,7 @@ def smoke():
         elif args == ['commands']:
             data = json.loads(result.stdout)['data']
             assert all(d['versions'] == ['v1'] and d['side_effect'] in ('read', 'none') for d in data)
-            assert len([d for d in data if d['side_effect'] == 'read']) == 43
+            assert len([d for d in data if d['side_effect'] == 'read']) == 67
         else:
             assert b'API v1 only' in result.stdout and b'v2' not in result.stdout
         print('PASS offline:', *args, flush=True)

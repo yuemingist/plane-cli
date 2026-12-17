@@ -130,24 +130,26 @@ func apiRequest(cmd *cobra.Command, method string, segments []string, query url.
 		return nil
 	}
 	partial := false
-	switch commandName(cmd) {
-	case "project bulk-create", "project bulk-update",
-		"work-item bulk-create", "work-item bulk-update", "work-item bulk-delete",
-		"state bulk-create", "state bulk-update", "state bulk-delete",
-		"label bulk-create", "label bulk-update", "label bulk-delete",
-		"work-item-comment bulk-create", "work-item-comment bulk-update", "work-item-comment bulk-delete",
-		"cycle bulk-create", "cycle bulk-update", "cycle bulk-delete",
-		"module bulk-create", "module bulk-update", "module bulk-delete",
-		"milestone bulk-create", "milestone bulk-update", "milestone bulk-delete",
-		"estimate bulk-create", "estimate bulk-update", "estimate bulk-delete",
-		"estimate point bulk-create", "estimate point bulk-update", "estimate point bulk-delete":
-		var bulk struct {
-			Failed *int `json:"failed"`
+	if !localMode() {
+		switch commandName(cmd) {
+		case "project bulk-create", "project bulk-update",
+			"work-item bulk-create", "work-item bulk-update", "work-item bulk-delete",
+			"state bulk-create", "state bulk-update", "state bulk-delete",
+			"label bulk-create", "label bulk-update", "label bulk-delete",
+			"work-item-comment bulk-create", "work-item-comment bulk-update", "work-item-comment bulk-delete",
+			"cycle bulk-create", "cycle bulk-update", "cycle bulk-delete",
+			"module bulk-create", "module bulk-update", "module bulk-delete",
+			"milestone bulk-create", "milestone bulk-update", "milestone bulk-delete",
+			"estimate bulk-create", "estimate bulk-update", "estimate bulk-delete",
+			"estimate point bulk-create", "estimate point bulk-update", "estimate point bulk-delete":
+			var bulk struct {
+				Failed *int `json:"failed"`
+			}
+			if json.Unmarshal(response.Data, &bulk) != nil || bulk.Failed == nil || *bulk.Failed < 0 {
+				return &output.Error{Code: "invalid_response", Message: "API returned an invalid bulk outcome", Command: commandName(cmd), Exit: 5, APIVersion: r.APIVersion, HTTPStatus: response.Status, OutcomeUnknown: true}
+			}
+			partial = *bulk.Failed > 0
 		}
-		if json.Unmarshal(response.Data, &bulk) != nil || bulk.Failed == nil || *bulk.Failed < 0 {
-			return &output.Error{Code: "invalid_response", Message: "API returned an invalid bulk outcome", Command: commandName(cmd), Exit: 5, APIVersion: r.APIVersion, HTTPStatus: response.Status, OutcomeUnknown: true}
-		}
-		partial = *bulk.Failed > 0
 	}
 	upsert := ""
 	if strings.HasSuffix(commandName(cmd), " upsert") {
