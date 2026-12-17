@@ -123,9 +123,15 @@ func aggregatePages(cmd *cobra.Command, ctx context.Context, client *httpx.Clien
 		}
 		seen[next.Encode()] = true
 		query = next
+		// Only the cursor changes; GET, origin and segments remain pinned.
 		response, err = client.DoRead(ctx, "GET", segments, query, nil, header, token)
 		if err != nil {
 			return apiTransportError(cmd, version, err)
+		}
+		if localMode() {
+			if err := checkLocalResponse(cmd, response, query, os.Getenv("PLANE_CLI_LOCAL_PROJECT")); err != nil {
+				return err
+			}
 		}
 	}
 	if !table {

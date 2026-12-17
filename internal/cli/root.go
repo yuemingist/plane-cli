@@ -110,6 +110,14 @@ func requiredFlagHints(d spec.Command, versions []string) []string {
 
 func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]handler) (*cobra.Command, error) {
 	root := &cobra.Command{Use: "plane-cli", Short: "Plane CLI — offline command discovery", SilenceErrors: true, SilenceUsage: true}
+	if localMode() {
+		var err error
+		catalog, err = localCatalog(catalog)
+		if err != nil {
+			return nil, err
+		}
+		root.Short = "Plane CLI — local read-only API v1"
+	}
 	root.CompletionOptions.DisableDefaultCmd = true
 	// Parser errors can contain private names and values. Use only command metadata.
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, _ error) error {
@@ -239,6 +247,9 @@ func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]
 		slices.Sort(versions)
 		leaf := &cobra.Command{Use: d.Path[len(d.Path)-1], Short: d.Summary,
 			Long: d.Summary + "\n\nAvailability: " + strings.Join(versions, ", ") + "\nSide effects: " + d.SideEffect + "\nInput shape: plane-cli schema " + strings.Join(d.Path, " ") + "\nNext: plane-cli commands\nAPI version: flag > environment > connection > v2; use --api-version v1 for legacy APIs.", Example: strings.Join(d.Examples, "\n")}
+		if localMode() {
+			leaf.Long = d.Summary + "\n\nLocal read-only mode: API v1 only. Lists: --all requires --max-pages 1..10; current cycles cannot aggregate."
+		}
 		flags := make(map[string]spec.Flag)
 		for _, version := range versions {
 			for _, f := range d.Versions[version].Flags {
@@ -274,6 +285,9 @@ func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]
 				return err
 			}
 			version := "v2"
+			if localMode() {
+				version = "v1"
+			}
 			if !d.Local {
 				resolved, err := effectiveAPIVersion(cmd)
 				if err != nil {

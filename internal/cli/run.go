@@ -42,6 +42,14 @@ func Run(ctx context.Context, args []string, streams Streams, build Build) int {
 }
 
 func run(ctx context.Context, args []string, streams Streams, build Build, catalog spec.Catalog, extra map[string]handler) int {
+	if localMode() {
+		if !localVersionAllowed(args) {
+			return report(streams.Err, &output.Error{Code: "unsupported_version", Message: "Local read-only mode supports API v1 only", Command: "plane-cli", Exit: 7})
+		}
+		if localUnsupported(catalog, args) {
+			return report(streams.Err, &output.Error{Code: "operation_unavailable", Message: "Operation disabled in local read-only mode; see commands", Command: "plane-cli", Exit: 7})
+		}
+	}
 	out := &checkedWriter{Writer: streams.Out}
 	root, err := newRoot(catalog, build, out, extra) //nolint:contextcheck // Handlers inherit ctx through Cobra ExecuteContextC and cmd.Context().
 	if err != nil {

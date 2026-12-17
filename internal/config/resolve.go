@@ -3,6 +3,9 @@ package config
 import (
 	"errors"
 	"os"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -62,6 +65,35 @@ func Resolve(f File, flags map[string]string, getenv func(string) string) (Resol
 	r.Connection = c
 	return r, e
 }
+
+var localSlug = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,100}$`)
+var localUUID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
+// ResolveLocal takes the approval tuple only from the launcher, never from
+// stored connections, ambient cloud settings or command-line overrides.
+func ResolveLocal(flags map[string]string, getenv func(string) string) (Resolved, error) {
+	base := getenv("PLANE_CLI_LOCAL_BASE_URL")
+	workspace := getenv("PLANE_CLI_LOCAL_WORKSPACE")
+	project := getenv("PLANE_CLI_LOCAL_PROJECT")
+	port, err := strconv.Atoi(strings.TrimPrefix(base, "http://127.0.0.1:"))
+	if err != nil || port < 1 || port > 65535 || base != "http://127.0.0.1:"+strconv.Itoa(port) || !localSlug.MatchString(workspace) || !localUUID.MatchString(project) {
+		return Resolved{}, errors.New("local mode requires an approved numeric loopback HTTP origin, workspace and lowercase project UUID")
+	}
+	values := map[string]string{"base-url": base, "workspace": workspace, "project": project, "api-version": "v1", "auth-mode": "api-key", "credential-backend": "env"}
+	for k, want := range values {
+		ambient := getenv("PLANE_CLI_" + strings.ToUpper(strings.ReplaceAll(k, "-", "_")))
+		if actual, ok := flags[k]; (ok && actual != want) || (ambient != "" && ambient != want) {
+			return Resolved{}, errors.New("setting conflicts with approved local target")
+		}
+	}
+	for _, k := range []string{"timeout", "request-timeout"} {
+		if value, ok := flags[k]; ok {
+			values[k] = value
+		}
+	}
+	return Resolve(File{}, values, func(string) string { return "" })
+}
+
 func Read() (File, error) {
 	path, e := Directory()
 	if e != nil {

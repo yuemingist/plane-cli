@@ -28,6 +28,11 @@ func apiRequest(cmd *cobra.Command, method string, segments []string, query url.
 	if e != nil {
 		return &output.Error{Code: "usage_error", Message: "Invalid API request path", Command: commandName(cmd), Exit: 2}
 	}
+	if localMode() {
+		if err := checkLocalRequest(cmd, r, method, target, body); err != nil {
+			return err
+		}
+	}
 	if dry {
 		return output.Success(cmd.OutOrStdout(), commandName(cmd), map[string]any{"method": method, "url": target, "body_present": len(body) != 0, "api_version": r.APIVersion, "requires_confirmation": destructive, "dry_run": true})
 	}
@@ -39,9 +44,18 @@ func apiRequest(cmd *cobra.Command, method string, segments []string, query url.
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	credential, status, e := auth.ResolveStored(ctx, r, os.Getenv, true)
+	var credential auth.Credential
+	var status auth.Status
+	if localMode() {
+		credential, status, e = auth.Resolve(r, os.Getenv)
+	} else {
+		credential, status, e = auth.ResolveStored(ctx, r, os.Getenv, true)
+	}
 	if e != nil {
 		return authError(cmd, e)
+	}
+	if status.Status == "missing" && localMode() {
+		return &output.Error{Code: "authentication_required", Message: "Launcher must supply PLANE_CLI_API_KEY", Command: commandName(cmd), Exit: 3}
 	}
 	if status.Status == "missing" {
 		return &output.Error{Code: "authentication_required", Message: "Run auth login or set the matching PLANE_CLI_API_KEY or PLANE_CLI_ACCESS_TOKEN", Command: commandName(cmd), Exit: 3}
@@ -61,6 +75,11 @@ func apiRequest(cmd *cobra.Command, method string, segments []string, query url.
 	}
 	if e != nil {
 		return apiTransportError(cmd, r.APIVersion, e)
+	}
+	if localMode() {
+		if err := checkLocalResponse(cmd, response, query, r.Project); err != nil {
+			return err
+		}
 	}
 	all, _ := cmd.Flags().GetBool("all")
 	if all {
