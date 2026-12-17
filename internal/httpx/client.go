@@ -34,6 +34,8 @@ type Client struct {
 	EmptySuccessStatus int
 	// RetryOn429 permits DoRead to honor Retry-After and retry once.
 	RetryOn429 bool
+	// IfMatch sends an HTTP If-Match header on mutation requests when set.
+	IfMatch string
 }
 
 type Response struct {
@@ -176,6 +178,9 @@ func (c *Client) send(ctx context.Context, method, requestURL string, body json.
 	}
 	if headerName != "" {
 		req.Header.Set(headerName, token)
+	}
+	if c.IfMatch != "" && mode == mutationRequest {
+		req.Header.Set("If-Match", c.IfMatch)
 	}
 	mutation := mode == mutationRequest
 	resp, err := c.http.Do(req)
