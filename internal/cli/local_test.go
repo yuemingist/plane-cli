@@ -97,7 +97,7 @@ func TestLocalV1Denials(t *testing.T) {
 			localInvoke(t, c, append(append([]string{}, d.Path...), "--yes"), 7)
 		}
 	}
-	for _, args := range []string{"auth login", "project-page list", "workspace-page list", "work-item advanced-search", "commands --api-version v2", "work-item list --api-version=v2 --help", "schema work-item create", "update check"} {
+	for _, args := range []string{"auth login", "project-page list", "workspace-page list", "work-item advanced-search", "commands --api-version v2", "work-item list --api-version=v2 --help", "schema work-item create", "update check", "--profile dev-pm --role pm work-item create --yes", "--profile=dev-qa --role qa work-item-comment create --work-item " + item + " --yes"} {
 		localInvoke(t, c, strings.Fields(args), 7)
 	}
 	for _, args := range []string{"project list --all", "module list --all --max-pages 11", "cycle list --cycle-view current --all --max-pages 2", "work-item list --scope workspace", "project list --fields id", "work-item get --id ABC-1", strings.Replace(searchArgs, approved, item, 1), strings.Replace(searchArgs, "false", "true", 1), strings.Replace(searchArgs, "5", "0", 1), "work-item search --search x"} {
@@ -345,5 +345,100 @@ func TestLocalV1TestLauncherIsolationAndRateLimit(t *testing.T) {
 	mode, origin := LocalBuildMetadata()
 	if mode != "env-local-v1-readonly" || origin != "yuemingist/plane-cli" {
 		t.Fatalf("unexpected metadata mode=%q origin=%q", mode, origin)
+	}
+}
+
+func TestLocalV1S12ContextReadsAndIsolation(t *testing.T) {
+	id3 := "33333333-3333-4333-8333-333333333333"
+	for _, tt := range []struct{ args, path, body string }{
+		{"user me", "/api/v1/users/me/", `{"id":"` + id3 + `","email":"pm@example.invalid","display_name":"中文用户"}`},
+		{"project get --id " + approved, projectPath, `{"id":"` + approved + `","name":"中文项目"}`},
+		{"project summary --id " + approved, projectPath + "summary/", `{"id":"` + approved + `","name":"中文","identifier":"CLIA","counts":{"issues":12}}`},
+		{"member workspace list", "/api/v1/workspaces/demo/members/", `[{"id":"` + id3 + `","display_name":"中文成员","role":20}]`},
+		{"member project list", projectPath + "project-members/", `[{"id":"` + id3 + `","display_name":"中文项目成员"}]`},
+		{"member project get --id " + id3, projectPath + "project-members/" + id3 + "/", `{"id":"44444444-4444-4444-8444-444444444444","display_name":"中文项目成员"}`},
+		{"state list --scope project", projectPath + "states/", `{"results":[{"id":"` + id3 + `","project":"` + approved + `","name":"中文状态"}],"next_page_results":false}`},
+		{"state get --scope project --id " + id3, projectPath + "states/" + id3 + "/", `{"id":"` + id3 + `","project":"` + approved + `","name":"中文状态"}`},
+		{"label list", projectPath + "labels/", `{"results":[{"id":"` + id3 + `","project":"` + approved + `","name":"中文标签"}],"next_page_results":false}`},
+		{"label get --id " + id3, projectPath + "labels/" + id3 + "/", `{"id":"` + id3 + `","project":"` + approved + `","name":"中文标签"}`},
+		{"estimate get", projectPath + "estimates/", `{"id":"` + id3 + `","project":"` + approved + `","name":"中文估算"}`},
+		{"estimate point list --estimate " + id3, projectPath + "estimates/" + id3 + "/estimate-points/", `[{"id":"` + id3 + `","project":"` + approved + `","value":"3"}]`},
+		{"work-item get-by-identifier --identifier CLIA-1", "/api/v1/workspaces/demo/work-items/CLIA-1/", `{"id":"` + item + `","project":"` + approved + `","sequence_id":1,"name":"中文编号项"}`},
+		{"work-item-comment get --work-item " + item + " --id " + id3, items + item + "/comments/" + id3 + "/", `{"id":"` + id3 + `","project":"` + approved + `","comment_html":"<p>中文评论</p>"}`},
+		{"work-item-activity list --work-item " + item, items + item + "/activities/", `{"results":[{"id":"` + id3 + `","project":"` + approved + `","verb":"created","comment":"中文活动"}],"next_page_results":false}`},
+		{"work-item-activity get --work-item " + item + " --id " + id3, items + item + "/activities/" + id3 + "/", `{"id":"` + id3 + `","project":"` + approved + `","verb":"created","comment":"中文活动"}`},
+		{"work-item-link list --work-item " + item, items + item + "/links/", `{"results":[{"id":"` + id3 + `","project":"` + approved + `","title":"中文链接"}],"next_page_results":false}`},
+		{"work-item-link get --work-item " + item + " --id " + id3, items + item + "/links/" + id3 + "/", `{"id":"` + id3 + `","project":"` + approved + `","title":"中文链接"}`},
+		{"work-item-relation list --work-item " + item, items + item + "/relations/", `{"blocking":[],"blocked_by":[],"relates_to":[{"project_id":"` + approved + `","issue_id":"` + id3 + `"}]}`},
+	} {
+		t.Run(tt.args, func(t *testing.T) {
+			var calls atomic.Int32
+			c := localFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.Method != "GET" || r.URL.Path != tt.path {
+					t.Errorf("unexpected request %s %s (want %s)", r.Method, r.URL.Path, tt.path)
+				}
+				fmt.Fprint(w, tt.body)
+			})
+			out := localInvoke(t, c, strings.Fields(tt.args), 0)
+			if calls.Load() != 1 || !strings.Contains(out, `"api_version":"v1"`) {
+				t.Fatal(out)
+			}
+		})
+	}
+
+	// Cross-project identifier and unauthorized target denials.
+	t.Run("isolation-denials", func(t *testing.T) {
+		var calls atomic.Int32
+		c := localFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			fmt.Fprintf(w, `{"id":"%s","project":"%s","sequence_id":1}`, item, id3)
+		})
+		// Request-level denials never leave the process.
+		for _, args := range []string{
+			"project get --id " + id3,
+			"project summary --id " + id3,
+			"state list --scope workspace",
+			"work-item get-by-identifier --identifier ../bad",
+			"estimate point list --estimate bad-uuid",
+		} {
+			localInvoke(t, c, strings.Fields(args), 2)
+		}
+		if calls.Load() != 0 {
+			t.Fatalf("expected 0 calls for local denials, got %d", calls.Load())
+		}
+		// Cross-project response on identifier lookup is rejected before output (exit 5).
+		localInvoke(t, c, []string{"work-item", "get-by-identifier", "--identifier", "OTHER-1"}, 5)
+	})
+}
+
+func TestLocalV1ProfileAggregateAllPages(t *testing.T) {
+	var calls atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != items {
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		if calls.Add(1) == 1 {
+			fmt.Fprint(w, `{"results":[{"id":"`+item+`","project":"`+approved+`","sequence_id":1,"name":"页1"}],"next_page_results":true,"next_cursor":"1:1:0"}`)
+			return
+		}
+		if r.URL.Query().Get("cursor") != "1:1:0" {
+			t.Fatalf("unexpected cursor %s", r.URL.RawQuery)
+		}
+		fmt.Fprint(w, `{"results":[{"id":"33333333-3333-4333-8333-333333333333","project":"`+approved+`","sequence_id":2,"name":"页2"}],"next_page_results":false,"next_cursor":"1:2:0"}`)
+	}))
+	t.Cleanup(s.Close)
+
+	t.Setenv("PLANE_CLI_LOCAL", "1")
+	t.Setenv("PLANE_CLI_CONFIG_DIR", filepath.Join(t.TempDir(), "haveshu-cfg"))
+	t.Setenv("PLANE_CLI_API_KEY", canary)
+	c := workItemCatalog(t)
+	localInvoke(t, c, []string{"profile", "set", "dev-pm", "--base-url", s.URL, "--workspace", "demo", "--project", approved, "--role", "pm", "--default"}, 0)
+
+	// BUG-S1.1-01 regression: --all must pass resolved profile project to page 2+ checks without PLANE_CLI_LOCAL_PROJECT.
+	out := localInvoke(t, c, []string{"work-item", "list", "--scope", "project", "--all", "--max-pages", "3"}, 0)
+	if calls.Load() != 2 || !strings.Contains(out, "页1") || !strings.Contains(out, "页2") {
+		t.Fatalf("expected 2 paginated calls, got calls=%d out=%s", calls.Load(), out)
 	}
 }

@@ -83,7 +83,7 @@ func apiRequest(cmd *cobra.Command, method string, segments []string, query url.
 	}
 	all, _ := cmd.Flags().GetBool("all")
 	if all {
-		return aggregatePages(cmd, ctx, client, segments, query, credential.Header, credential.Token, r.APIVersion, response)
+		return aggregatePages(cmd, ctx, client, segments, query, credential.Header, credential.Token, r.APIVersion, r.Project, response)
 	}
 	response.Data = redactAdminResponse(cmd, response.Data)
 	format, _ := cmd.Flags().GetString("output")

@@ -53,7 +53,18 @@ func localAllowed(name string) bool {
 	switch name {
 	case "version", "commands", "schema",
 		"profile list", "profile show", "profile set", "profile use", "profile remove",
-		"project list", "work-item list", "work-item get", "work-item search", "work-item-comment list", "cycle list", "module list":
+		"user me",
+		"project list", "project get", "project summary",
+		"member workspace list", "member project list", "member project get",
+		"state list", "state get",
+		"label list", "label get",
+		"estimate get", "estimate point list",
+		"work-item list", "work-item get", "work-item get-by-identifier", "work-item search",
+		"work-item-comment list", "work-item-comment get",
+		"work-item-activity list", "work-item-activity get",
+		"work-item-link list", "work-item-link get",
+		"work-item-relation list",
+		"cycle list", "module list":
 		return true
 	}
 	return false
@@ -62,11 +73,36 @@ func localAllowed(name string) bool {
 // Give a specific diagnostic for known disabled operations. The actual
 // boundary is the projected tree below, even for alternate Cobra spellings.
 func localUnsupported(c spec.Catalog, args []string) bool {
-	if len(args) > 0 && (args[0] == "schema" || args[0] == "help") {
-		args = args[1:]
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			pos = append(pos, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			name := strings.TrimPrefix(arg, "--")
+			if idx := strings.IndexByte(name, '='); idx >= 0 {
+				continue
+			}
+			switch name {
+			case "profile", "role", "api-version", "workspace", "project", "base-url", "connection", "auth-mode", "credential-backend", "timeout", "request-timeout", "ca-file", "output", "scope", "id", "work-item", "identifier", "estimate", "cursor", "per-page", "max-pages", "cycle-view", "search", "workspace-search", "project-id", "limit":
+				if i+1 < len(args) {
+					i++
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		if len(pos) == 0 && (arg == "schema" || arg == "help") {
+			continue
+		}
+		pos = append(pos, arg)
 	}
 	for _, d := range c.Commands {
-		if len(args) >= len(d.Path) && slices.Equal(args[:len(d.Path)], d.Path) && !localAllowed(strings.Join(d.Path, " ")) {
+		if len(pos) >= len(d.Path) && slices.Equal(pos[:len(d.Path)], d.Path) && !localAllowed(strings.Join(d.Path, " ")) {
 			return true
 		}
 	}
@@ -89,6 +125,13 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 			d.Summary = localChineseSummary(name, d.Summary)
 		}
 		v, ok := d.Versions["v1"]
+		if !ok && name == "project summary" {
+			if v2, hasV2 := d.Versions["v2"]; hasV2 {
+				v = v2
+				v.Route = strings.Replace(v.Route, "/api/v2/", "/api/v1/", 1)
+				ok = true
+			}
+		}
 		if !ok || (!d.Local && (v.Method != "GET" || d.SideEffect != "read")) {
 			continue
 		}
@@ -116,8 +159,14 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 				f.Description = "实例根地址（须与当前批准配置一致）"
 			case "scope":
 				f.Description = "读取范围（仅支持 project）"
+				field["const"] = "project"
+				delete(field, "enum")
 			case "id":
-				f.Description = "目标工作项 UUID"
+				f.Description = "目标资源 UUID"
+			case "identifier":
+				f.Description = "工作项编号（如 CLIA-1）"
+			case "estimate":
+				f.Description = "估算体系 UUID"
 			case "work-item":
 				f.Description = "工作项 UUID"
 			case "output":
@@ -197,14 +246,52 @@ func localChineseSummary(name, fallback string) string {
 		return "列出本机只读模式允许的命令目录"
 	case "schema":
 		return "查看指定命令的离线输入输出结构"
+	case "user me":
+		return "查看当前 API Key 对应的个人账号信息"
 	case "project list":
 		return "列出当前工作区内可见项目"
+	case "project get":
+		return "读取批准项目的详细配置"
+	case "project summary":
+		return "读取批准项目的统计摘要计数"
+	case "member workspace list":
+		return "列出当前工作区成员列表"
+	case "member project list":
+		return "列出批准项目成员列表"
+	case "member project get":
+		return "按成员记录 UUID 读取批准项目成员详情"
+	case "state list":
+		return "列出批准项目的工作流状态列表"
+	case "state get":
+		return "读取批准项目的单个工作流状态详情"
+	case "label list":
+		return "列出批准项目的标签列表"
+	case "label get":
+		return "读取批准项目的单个标签详情"
+	case "estimate get":
+		return "读取批准项目的估算体系定义"
+	case "estimate point list":
+		return "列出批准项目指定估算体系的点数值列表"
 	case "work-item get":
 		return "按 UUID 读取批准项目中的单条工作项详情"
+	case "work-item get-by-identifier":
+		return "按工作项编号读取批准项目中的单条工作项详情"
 	case "work-item search":
 		return "按关键词或整数编号检索批准项目工作项"
 	case "work-item-comment list":
 		return "列出批准项目中指定工作项的评论列表"
+	case "work-item-comment get":
+		return "读取批准项目中指定工作项的单条评论详情"
+	case "work-item-activity list":
+		return "列出批准项目中指定工作项的活动历史"
+	case "work-item-activity get":
+		return "读取批准项目中指定工作项的单条活动历史详情"
+	case "work-item-link list":
+		return "列出批准项目中指定工作项的外部链接列表"
+	case "work-item-link get":
+		return "读取批准项目中指定工作项的单条外部链接详情"
+	case "work-item-relation list":
+		return "列出批准项目中指定工作项的关联关系清单"
 	case "cycle list":
 		return "列出批准项目的周期列表（current 仅返回数组）"
 	case "module list":
@@ -214,7 +301,10 @@ func localChineseSummary(name, fallback string) string {
 	}
 }
 
-var itemID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+var (
+	itemID  = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+	identRE = regexp.MustCompile(`^[A-Za-z0-9_]+-[0-9]+$`)
+)
 
 func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target string, body []byte) error {
 	denied := usageError(cmd, "请求超出批准的本机只读 v1 范围，已拦截且未发送网络请求")
@@ -234,23 +324,111 @@ func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target str
 		return usageError(cmd, "Use --all together with --max-pages 1..10")
 	}
 	switch commandName(cmd) {
+	case "user me":
+		path = "/api/v1/users/me/"
+		allowed = nil
 	case "project list":
 		path = w + "projects/"
+	case "project get", "project summary":
+		id, _ := cmd.Flags().GetString("id")
+		if !itemID.MatchString(id) || id != r.Project {
+			return denied
+		}
+		path = p
+		if commandName(cmd) == "project summary" {
+			path += "summary/"
+		}
+		allowed = nil
+	case "member workspace list":
+		path = w + "members/"
+		allowed = nil
+	case "member project list":
+		path = p + "project-members/"
+		allowed = nil
+	case "member project get":
+		id, _ := cmd.Flags().GetString("id")
+		if !itemID.MatchString(id) {
+			return denied
+		}
+		path = p + "project-members/" + id + "/"
+		allowed = nil
+	case "state list", "state get":
+		if scope, _ := cmd.Flags().GetString("scope"); scope != "project" {
+			return denied
+		}
+		path = p + "states/"
+		if commandName(cmd) == "state get" {
+			id, _ := cmd.Flags().GetString("id")
+			if !itemID.MatchString(id) {
+				return denied
+			}
+			path += id + "/"
+			allowed = nil
+		}
+	case "label list", "label get":
+		path = p + "labels/"
+		if commandName(cmd) == "label get" {
+			id, _ := cmd.Flags().GetString("id")
+			if !itemID.MatchString(id) {
+				return denied
+			}
+			path += id + "/"
+			allowed = nil
+		}
+	case "estimate get":
+		path = p + "estimates/"
+		allowed = nil
+	case "estimate point list":
+		est, _ := cmd.Flags().GetString("estimate")
+		if !itemID.MatchString(est) {
+			return denied
+		}
+		path = p + "estimates/" + est + "/estimate-points/"
+		allowed = nil
 	case "work-item list":
 		path = p + "work-items/"
-	case "work-item get", "work-item-comment list":
-		flag := "id"
-		if commandName(cmd) == "work-item-comment list" {
-			flag = "work-item"
+	case "work-item get-by-identifier":
+		ident, _ := cmd.Flags().GetString("identifier")
+		if !identRE.MatchString(ident) {
+			return denied
 		}
-		id, _ := cmd.Flags().GetString(flag)
+		path = w + "work-items/" + ident + "/"
+		allowed = nil
+	case "work-item get":
+		id, _ := cmd.Flags().GetString("id")
 		if !itemID.MatchString(id) {
 			return denied
 		}
 		path = p + "work-items/" + id + "/"
-		if flag == "work-item" {
-			path += "comments/"
-		} else {
+		allowed = nil
+	case "work-item-comment list", "work-item-comment get",
+		"work-item-activity list", "work-item-activity get",
+		"work-item-link list", "work-item-link get",
+		"work-item-relation list":
+		wi, _ := cmd.Flags().GetString("work-item")
+		if !itemID.MatchString(wi) {
+			return denied
+		}
+		name := commandName(cmd)
+		var sub string
+		switch {
+		case strings.HasPrefix(name, "work-item-comment"):
+			sub = "comments/"
+		case strings.HasPrefix(name, "work-item-activity"):
+			sub = "activities/"
+		case strings.HasPrefix(name, "work-item-link"):
+			sub = "links/"
+		case name == "work-item-relation list":
+			sub = "relations/"
+			allowed = nil
+		}
+		path = p + "work-items/" + wi + "/" + sub
+		if strings.HasSuffix(name, " get") {
+			id, _ := cmd.Flags().GetString("id")
+			if !itemID.MatchString(id) {
+				return denied
+			}
+			path += id + "/"
 			allowed = nil
 		}
 	case "module list":
@@ -343,6 +521,61 @@ func checkLocalResponse(cmd *cobra.Command, response httpx.Response, query url.V
 			return invalid
 		}
 		rows = []row{item}
+	case "work-item get-by-identifier":
+		var item row
+		if json.Unmarshal(response.Data, &item) != nil || !itemID.MatchString(item.ID) || (item.Project != project && item.ProjectID != project) {
+			return invalid
+		}
+		rows = []row{item}
+	case "user me":
+		var item row
+		if json.Unmarshal(response.Data, &item) != nil || !itemID.MatchString(item.ID) {
+			return invalid
+		}
+		return nil
+	case "project summary":
+		var summary struct {
+			ID     string         `json:"id"`
+			Counts map[string]any `json:"counts"`
+		}
+		if json.Unmarshal(response.Data, &summary) != nil || summary.ID != project || summary.Counts == nil {
+			return invalid
+		}
+		return nil
+	case "project get", "member project get", "state get", "label get",
+		"estimate get", "work-item-comment get", "work-item-activity get", "work-item-link get":
+		var item row
+		if json.Unmarshal(response.Data, &item) != nil || !itemID.MatchString(item.ID) {
+			return invalid
+		}
+		if name := commandName(cmd); name != "estimate get" && name != "member project get" {
+			id, _ := cmd.Flags().GetString("id")
+			if item.ID != id {
+				return invalid
+			}
+		}
+		rows = []row{item}
+	case "member workspace list", "member project list", "estimate point list":
+		if json.Unmarshal(response.Data, &rows) != nil {
+			return invalid
+		}
+	case "work-item-relation list":
+		type relItem struct {
+			ProjectID string `json:"project_id"`
+			IssueID   string `json:"issue_id"`
+		}
+		var rels map[string][]relItem
+		if json.Unmarshal(response.Data, &rels) != nil || rels == nil {
+			return invalid
+		}
+		for _, list := range rels {
+			for _, rel := range list {
+				if !itemID.MatchString(rel.ProjectID) || !itemID.MatchString(rel.IssueID) {
+					return invalid
+				}
+			}
+		}
+		return nil
 	default:
 		if query.Get("cycle_view") == "current" {
 			if json.Unmarshal(response.Data, &rows) != nil {
