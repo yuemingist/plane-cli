@@ -73,11 +73,36 @@ func localAllowed(name string) bool {
 // Give a specific diagnostic for known disabled operations. The actual
 // boundary is the projected tree below, even for alternate Cobra spellings.
 func localUnsupported(c spec.Catalog, args []string) bool {
-	if len(args) > 0 && (args[0] == "schema" || args[0] == "help") {
-		args = args[1:]
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			pos = append(pos, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			name := strings.TrimPrefix(arg, "--")
+			if idx := strings.IndexByte(name, '='); idx >= 0 {
+				continue
+			}
+			switch name {
+			case "profile", "role", "api-version", "workspace", "project", "base-url", "connection", "auth-mode", "credential-backend", "timeout", "request-timeout", "ca-file", "output", "scope", "id", "work-item", "identifier", "estimate", "cursor", "per-page", "max-pages", "cycle-view", "search", "workspace-search", "project-id", "limit":
+				if i+1 < len(args) {
+					i++
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		if len(pos) == 0 && (arg == "schema" || arg == "help") {
+			continue
+		}
+		pos = append(pos, arg)
 	}
 	for _, d := range c.Commands {
-		if len(args) >= len(d.Path) && slices.Equal(args[:len(d.Path)], d.Path) && !localAllowed(strings.Join(d.Path, " ")) {
+		if len(pos) >= len(d.Path) && slices.Equal(pos[:len(d.Path)], d.Path) && !localAllowed(strings.Join(d.Path, " ")) {
 			return true
 		}
 	}

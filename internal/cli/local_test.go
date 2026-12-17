@@ -97,7 +97,7 @@ func TestLocalV1Denials(t *testing.T) {
 			localInvoke(t, c, append(append([]string{}, d.Path...), "--yes"), 7)
 		}
 	}
-	for _, args := range []string{"auth login", "project-page list", "workspace-page list", "work-item advanced-search", "commands --api-version v2", "work-item list --api-version=v2 --help", "schema work-item create", "update check"} {
+	for _, args := range []string{"auth login", "project-page list", "workspace-page list", "work-item advanced-search", "commands --api-version v2", "work-item list --api-version=v2 --help", "schema work-item create", "update check", "--profile dev-pm --role pm work-item create --yes", "--profile=dev-qa --role qa work-item-comment create --work-item " + item + " --yes"} {
 		localInvoke(t, c, strings.Fields(args), 7)
 	}
 	for _, args := range []string{"project list --all", "module list --all --max-pages 11", "cycle list --cycle-view current --all --max-pages 2", "work-item list --scope workspace", "project list --fields id", "work-item get --id ABC-1", strings.Replace(searchArgs, approved, item, 1), strings.Replace(searchArgs, "false", "true", 1), strings.Replace(searchArgs, "5", "0", 1), "work-item search --search x"} {
