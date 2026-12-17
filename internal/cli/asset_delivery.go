@@ -111,20 +111,34 @@ func assetDeliveryFailure(cmd *cobra.Command, version string, response httpx.Res
 }
 
 func apiAssetRequest(cmd *cobra.Command, method string, segments []string, query url.Values, body json.RawMessage, destructive, sensitive bool) error {
-	r, err := effectiveSettings(cmd)
+	r, profile, isDaily, err := effectiveSettingsWithProfile(cmd)
 	if err != nil {
 		return err
 	}
 	dry, _ := cmd.Flags().GetBool("dry-run")
 	yes, _ := cmd.Flags().GetBool("yes")
+	mutation := cmd.Annotations["side_effect"] != "none" && cmd.Annotations["side_effect"] != "read"
 	target, err := httpx.RequestURL(r.BaseURL, segments, query)
 	if err != nil {
 		return assetFailure(cmd, "usage_error", "Invalid asset request path", 2)
 	}
-	if dry {
-		return output.Success(cmd.OutOrStdout(), commandName(cmd), map[string]any{"method": method, "url": target, "body_present": len(body) != 0, "api_version": r.APIVersion, "requires_confirmation": destructive, "dry_run": true})
+	if localMode() {
+		if mutation {
+			if err := checkControlledWriteProfile(cmd, profile, isDaily); err != nil {
+				return err
+			}
+		}
+		if err := checkLocalRequest(cmd, r, method, target, body); err != nil {
+			return err
+		}
 	}
-	if destructive && !yes {
+	if dry {
+		if mutation && localMode() {
+			recordControlledAudit(cmd, r, profile, method, target, len(body), true, "", "dry_run", 0, 0, "")
+		}
+		return output.Success(cmd.OutOrStdout(), commandName(cmd), map[string]any{"method": method, "url": target, "body_present": len(body) != 0, "api_version": r.APIVersion, "requires_confirmation": destructive || (mutation && localMode()), "dry_run": true})
+	}
+	if (destructive || (mutation && localMode())) && !yes {
 		return assetFailure(cmd, "confirmation_required", "This operation requires --yes", 2)
 	}
 	path, _ := cmd.Flags().GetString("secret-output-file")
@@ -143,9 +157,18 @@ func apiAssetRequest(cmd *cobra.Command, method string, segments []string, query
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	credential, status, err := auth.ResolveStored(ctx, r, os.Getenv, true)
+	var credential auth.Credential
+	var status auth.Status
+	if localMode() {
+		credential, status, err = auth.Resolve(r, os.Getenv)
+	} else {
+		credential, status, err = auth.ResolveStored(ctx, r, os.Getenv, true)
+	}
 	if err != nil {
 		return authError(cmd, err)
+	}
+	if status.Status == "missing" && localMode() {
+		return assetFailure(cmd, "authentication_required", "Launcher must supply PLANE_CLI_API_KEY", 3)
 	}
 	if status.Status == "missing" {
 		return assetFailure(cmd, "authentication_required", "Run auth login or set the matching credential environment variable", 3)
@@ -155,7 +178,6 @@ func apiAssetRequest(cmd *cobra.Command, method string, segments []string, query
 	if err != nil {
 		return assetFailure(cmd, "configuration_error", "Could not initialize asset transport", 1)
 	}
-	mutation := cmd.Annotations["side_effect"] != "none" && cmd.Annotations["side_effect"] != "read"
 	var response httpx.Response
 	if mutation {
 		response, err = client.DoMutation(ctx, method, segments, query, body, credential.Header, credential.Token)
@@ -164,7 +186,17 @@ func apiAssetRequest(cmd *cobra.Command, method string, segments []string, query
 		response, err = client.DoRead(ctx, method, segments, query, body, credential.Header, credential.Token)
 	}
 	if err != nil {
-		return apiTransportError(cmd, r.APIVersion, err)
+		mapped := apiTransportError(cmd, r.APIVersion, err)
+		if mutation && localMode() {
+			var oe *output.Error
+			if errors.As(mapped, &oe) {
+				recordControlledAudit(cmd, r, profile, method, target, len(body), false, "", "error", oe.HTTPStatus, oe.Exit, oe.Code)
+			}
+		}
+		return mapped
+	}
+	if localMode() && mutation {
+		recordControlledAudit(cmd, r, profile, method, target, len(body), false, "", "completed", response.Status, 0, "")
 	}
 	data := redactAssetData(response.Data)
 	delivered := false

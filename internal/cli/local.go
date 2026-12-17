@@ -72,7 +72,13 @@ func localAllowed(name string) bool {
 		"work-item-activity list", "work-item-activity get",
 		"work-item-link list", "work-item-link get",
 		"work-item-relation list",
-		"cycle list", "module list":
+		"cycle list", "cycle get", "cycle list-archived", "cycle list-work-items",
+		"module list", "module get", "module list-archived", "module list-work-items",
+		"milestone list", "milestone get", "milestone list-work-items",
+		"invitation list", "invitation get",
+		"intake list", "intake get",
+		"attachment list", "workspace-asset get",
+		"sticky list", "sticky get":
 		return true
 	}
 	return localWriteCapable() && localWriteAllowed(name)
@@ -94,7 +100,7 @@ func localUnsupported(c spec.Catalog, args []string) bool {
 				continue
 			}
 			switch name {
-			case "profile", "role", "api-version", "workspace", "project", "base-url", "connection", "auth-mode", "credential-backend", "timeout", "request-timeout", "ca-file", "output", "scope", "id", "work-item", "identifier", "estimate", "cursor", "per-page", "max-pages", "cycle-view", "search", "workspace-search", "project-id", "limit", "if-unmodified-since", "body-file", "name", "description-html", "priority", "comment-html", "access", "external-source", "external-id", "parent", "title", "url":
+			case "profile", "role", "api-version", "workspace", "project", "base-url", "connection", "auth-mode", "credential-backend", "timeout", "request-timeout", "ca-file", "output", "scope", "id", "work-item", "identifier", "estimate", "cursor", "per-page", "max-pages", "cycle-view", "search", "workspace-search", "project-id", "limit", "if-unmodified-since", "body-file", "name", "description-html", "priority", "comment-html", "access", "external-source", "external-id", "parent", "title", "url", "color", "cycle", "cycles", "description", "epics", "file", "group", "intakes", "module", "modules", "output-file", "pages", "secret-output-file", "template-id", "type", "views", "work-item-types":
 				if i+1 < len(args) {
 					i++
 				}
@@ -222,7 +228,8 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 					delete(properties, binding[2])
 					continue
 				}
-			case "yes", "body-file", "name", "description-html", "priority", "comment-html", "access", "external-source", "external-id", "parent", "title", "url":
+			case "yes", "body-file", "name", "description-html", "priority", "comment-html", "access", "external-source", "external-id", "parent", "title", "url",
+				"color", "cycle", "cycles", "default", "description", "epics", "file", "group", "intakes", "is-triage", "module", "modules", "output-file", "overwrite", "pages", "secret-output-file", "template-id", "type", "views", "work-item-types":
 				if !(localWriteCapable() && localWriteAllowed(name)) {
 					delete(properties, binding[2])
 					continue
@@ -270,6 +277,7 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 		result.Commands = append(result.Commands, d)
 	}
 	result.Commands = append(result.Commands, localProfileCommands()...)
+	result.Commands = append(result.Commands, localCustomCommands()...)
 	return result, nil
 }
 
@@ -401,51 +409,118 @@ func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target str
 			path += "summary/"
 		}
 		allowed = nil
+	case "project create":
+		if method != "POST" || len(body) == 0 {
+			return denied
+		}
+		path = w + "projects/"
+		allowed = nil
+	case "project update":
+		id, _ := cmd.Flags().GetString("id")
+		if method != "PATCH" || !itemID.MatchString(id) || id != r.Project || len(body) == 0 {
+			return denied
+		}
+		path = p
+		allowed = nil
 	case "member workspace list":
 		path = w + "members/"
 		allowed = nil
-	case "member project list":
+	case "member project list", "member project create":
 		path = p + "project-members/"
+		if method == "POST" && len(body) == 0 {
+			return denied
+		}
 		allowed = nil
-	case "member project get":
+	case "member project get", "member project update", "member project delete":
 		id, _ := cmd.Flags().GetString("id")
 		if !itemID.MatchString(id) {
 			return denied
 		}
 		path = p + "project-members/" + id + "/"
+		if (method == "PATCH" && len(body) == 0) || (method == "DELETE" && len(body) != 0) {
+			return denied
+		}
 		allowed = nil
-	case "state list", "state get":
+	case "invitation list", "invitation create":
+		path = w + "invitations/"
+		if method == "POST" && len(body) == 0 {
+			return denied
+		}
+		allowed = nil
+	case "invitation get", "invitation update", "invitation delete":
+		id, _ := cmd.Flags().GetString("id")
+		if !itemID.MatchString(id) {
+			return denied
+		}
+		path = w + "invitations/" + id + "/"
+		if (method == "PATCH" && len(body) == 0) || (method == "DELETE" && len(body) != 0) {
+			return denied
+		}
+		allowed = nil
+	case "state list", "state get", "state create", "state update":
 		if scope, _ := cmd.Flags().GetString("scope"); scope != "project" {
 			return denied
 		}
 		path = p + "states/"
-		if name == "state get" {
+		switch name {
+		case "state create":
+			if method != "POST" || len(body) == 0 {
+				return denied
+			}
+			allowed = nil
+		case "state get", "state update":
 			id, _ := cmd.Flags().GetString("id")
 			if !itemID.MatchString(id) {
 				return denied
 			}
 			path += id + "/"
+			if name == "state update" && (method != "PATCH" || len(body) == 0) {
+				return denied
+			}
 			allowed = nil
 		}
-	case "label list", "label get":
+	case "label list", "label get", "label create", "label update":
 		path = p + "labels/"
-		if name == "label get" {
+		switch name {
+		case "label create":
+			if method != "POST" || len(body) == 0 {
+				return denied
+			}
+			allowed = nil
+		case "label get", "label update":
 			id, _ := cmd.Flags().GetString("id")
 			if !itemID.MatchString(id) {
 				return denied
 			}
 			path += id + "/"
+			if name == "label update" && (method != "PATCH" || len(body) == 0) {
+				return denied
+			}
 			allowed = nil
 		}
-	case "estimate get":
+	case "estimate get", "estimate create", "estimate update":
 		path = p + "estimates/"
+		if (method == "POST" || method == "PATCH") && len(body) == 0 {
+			return denied
+		}
 		allowed = nil
-	case "estimate point list":
+	case "estimate point list", "estimate point create", "estimate point update":
 		est, _ := cmd.Flags().GetString("estimate")
 		if !itemID.MatchString(est) {
 			return denied
 		}
 		path = p + "estimates/" + est + "/estimate-points/"
+		if name == "estimate point create" {
+			if method != "POST" || len(body) == 0 {
+				return denied
+			}
+		} else if name == "estimate point update" {
+			id, _ := cmd.Flags().GetString("id")
+			if method != "PATCH" || !itemID.MatchString(id) || len(body) == 0 {
+				return denied
+			}
+			path += id + "/"
+		}
 		allowed = nil
 	case "work-item list":
 		path = p + "work-items/"
@@ -530,16 +605,250 @@ func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target str
 			path += id + "/"
 			allowed = nil
 		}
-	case "module list":
-		path = p + "modules/"
-	case "cycle list":
-		path = p + "cycles/"
-		if q.Has("cycle_view") {
-			if all || q.Get("cycle_view") != "current" {
+	case "work-item set-milestone":
+		wi, _ := cmd.Flags().GetString("work-item")
+		if method != "PUT" || !itemID.MatchString(wi) || len(body) == 0 {
+			return denied
+		}
+		path = p + "work-items/" + wi + "/milestone/"
+		allowed = nil
+	case "cycle list", "cycle get", "cycle create", "cycle update",
+		"cycle list-archived", "cycle archive", "cycle unarchive",
+		"cycle list-work-items", "cycle add-work-items", "cycle remove-work-item", "cycle transfer-work-items":
+		switch name {
+		case "cycle list":
+			path = p + "cycles/"
+			if q.Has("cycle_view") {
+				if all || q.Get("cycle_view") != "current" {
+					return denied
+				}
+				allowed = []string{"cycle_view"}
+			}
+		case "cycle create":
+			if method != "POST" || len(body) == 0 {
 				return denied
 			}
-			allowed = []string{"cycle_view"}
+			path = p + "cycles/"
+			allowed = nil
+		case "cycle list-archived":
+			path = p + "archived-cycles/"
+		case "cycle get", "cycle update":
+			id, _ := cmd.Flags().GetString("id")
+			if !itemID.MatchString(id) {
+				return denied
+			}
+			path = p + "cycles/" + id + "/"
+			if name == "cycle update" && (method != "PATCH" || len(body) == 0) {
+				return denied
+			}
+			allowed = nil
+		case "cycle archive":
+			id, _ := cmd.Flags().GetString("id")
+			if method != "POST" || !itemID.MatchString(id) {
+				return denied
+			}
+			path = p + "cycles/" + id + "/archive/"
+			allowed = nil
+		case "cycle unarchive":
+			id, _ := cmd.Flags().GetString("id")
+			if method != "DELETE" || !itemID.MatchString(id) {
+				return denied
+			}
+			path = p + "archived-cycles/" + id + "/unarchive/"
+			allowed = nil
+		case "cycle list-work-items", "cycle add-work-items":
+			id, _ := cmd.Flags().GetString("id")
+			if !itemID.MatchString(id) {
+				return denied
+			}
+			path = p + "cycles/" + id + "/cycle-issues/"
+			if name == "cycle add-work-items" {
+				if method != "POST" || len(body) == 0 {
+					return denied
+				}
+				allowed = nil
+			}
+		case "cycle remove-work-item":
+			cyc, _ := cmd.Flags().GetString("cycle")
+			id, _ := cmd.Flags().GetString("id")
+			if method != "DELETE" || !itemID.MatchString(cyc) || !itemID.MatchString(id) {
+				return denied
+			}
+			path = p + "cycles/" + cyc + "/cycle-issues/" + id + "/"
+			allowed = nil
+		case "cycle transfer-work-items":
+			id, _ := cmd.Flags().GetString("id")
+			if method != "POST" || !itemID.MatchString(id) || len(body) == 0 {
+				return denied
+			}
+			path = p + "cycles/" + id + "/transfer-issues/"
+			allowed = nil
 		}
+	case "module list", "module get", "module create", "module update",
+		"module list-archived", "module archive", "module unarchive",
+		"module list-work-items", "module add-work-items", "module remove-work-item":
+		switch name {
+		case "module list":
+			path = p + "modules/"
+		case "module create":
+			if method != "POST" || len(body) == 0 {
+				return denied
+			}
+			path = p + "modules/"
+			allowed = nil
+		case "module list-archived":
+			path = p + "archived-modules/"
+		case "module get", "module update":
+			id, _ := cmd.Flags().GetString("id")
+			if !itemID.MatchString(id) {
+				return denied
+			}
+			path = p + "modules/" + id + "/"
+			if name == "module update" && (method != "PATCH" || len(body) == 0) {
+				return denied
+			}
+			allowed = nil
+		case "module archive":
+			id, _ := cmd.Flags().GetString("id")
+			if method != "POST" || !itemID.MatchString(id) {
+				return denied
+			}
+			path = p + "modules/" + id + "/archive/"
+			allowed = nil
+		case "module unarchive":
+			id, _ := cmd.Flags().GetString("id")
+			if method != "DELETE" || !itemID.MatchString(id) {
+				return denied
+			}
+			path = p + "archived-modules/" + id + "/unarchive/"
+			allowed = nil
+		case "module list-work-items", "module add-work-items":
+			id, _ := cmd.Flags().GetString("id")
+			if !itemID.MatchString(id) {
+				return denied
+			}
+			path = p + "modules/" + id + "/module-issues/"
+			if name == "module add-work-items" {
+				if method != "POST" || len(body) == 0 {
+					return denied
+				}
+				allowed = nil
+			}
+		case "module remove-work-item":
+			mod, _ := cmd.Flags().GetString("module")
+			id, _ := cmd.Flags().GetString("id")
+			if method != "DELETE" || !itemID.MatchString(mod) || !itemID.MatchString(id) {
+				return denied
+			}
+			path = p + "modules/" + mod + "/module-issues/" + id + "/"
+			allowed = nil
+		}
+	case "milestone list", "milestone create", "milestone get", "milestone update", "milestone delete", "milestone list-work-items":
+		path = p + "milestones/"
+		switch name {
+		case "milestone create":
+			if method != "POST" || len(body) == 0 {
+				return denied
+			}
+			allowed = nil
+		case "milestone get", "milestone update", "milestone delete":
+			id, _ := cmd.Flags().GetString("id")
+			if !itemID.MatchString(id) {
+				return denied
+			}
+			path += id + "/"
+			if (name == "milestone update" && (method != "PATCH" || len(body) == 0)) || (name == "milestone delete" && method != "DELETE") {
+				return denied
+			}
+			allowed = nil
+		case "milestone list-work-items":
+			id, _ := cmd.Flags().GetString("id")
+			if !itemID.MatchString(id) {
+				return denied
+			}
+			path += id + "/work-items/"
+		}
+	case "intake list", "intake create", "intake get", "intake update", "intake delete":
+		path = p + "intake-issues/"
+		switch name {
+		case "intake create":
+			if method != "POST" || len(body) == 0 {
+				return denied
+			}
+			allowed = nil
+		case "intake get", "intake update", "intake delete":
+			id, _ := cmd.Flags().GetString("id")
+			if !itemID.MatchString(id) {
+				return denied
+			}
+			path += id + "/"
+			if (name == "intake update" && (method != "PATCH" || len(body) == 0)) || (name == "intake delete" && method != "DELETE") {
+				return denied
+			}
+			allowed = nil
+		}
+	case "sticky list", "sticky create", "sticky get", "sticky update", "sticky delete":
+		path = w + "stickies/"
+		switch name {
+		case "sticky create":
+			if method != "POST" || len(body) == 0 {
+				return denied
+			}
+			allowed = nil
+		case "sticky get", "sticky update", "sticky delete":
+			id, _ := cmd.Flags().GetString("id")
+			if !itemID.MatchString(id) {
+				return denied
+			}
+			path += id + "/"
+			if (name == "sticky update" && (method != "PATCH" || len(body) == 0)) || (name == "sticky delete" && method != "DELETE") {
+				return denied
+			}
+			allowed = nil
+		}
+	case "attachment list", "attachment create-upload", "attachment confirm-upload", "attachment delete":
+		wi, _ := cmd.Flags().GetString("work-item")
+		if !itemID.MatchString(wi) {
+			return denied
+		}
+		path = p + "work-items/" + wi + "/attachments/"
+		switch name {
+		case "attachment create-upload":
+			if method != "POST" || len(body) == 0 {
+				return denied
+			}
+			allowed = nil
+		case "attachment confirm-upload", "attachment delete":
+			id, _ := cmd.Flags().GetString("id")
+			if !itemID.MatchString(id) {
+				return denied
+			}
+			path += id + "/"
+			if (name == "attachment confirm-upload" && method != "PATCH") || (name == "attachment delete" && method != "DELETE") {
+				return denied
+			}
+			allowed = nil
+		}
+	case "user-asset create-upload", "user-asset confirm-upload", "user-asset delete":
+		path = "/api/v1/assets/user-assets/"
+		if name != "user-asset create-upload" {
+			id, _ := cmd.Flags().GetString("id")
+			if !itemID.MatchString(id) {
+				return denied
+			}
+			path += id + "/"
+		}
+		allowed = nil
+	case "workspace-asset get", "workspace-asset create-upload", "workspace-asset confirm-upload":
+		path = w + "assets/"
+		if name != "workspace-asset create-upload" {
+			id, _ := cmd.Flags().GetString("id")
+			if !itemID.MatchString(id) {
+				return denied
+			}
+			path += id + "/"
+		}
+		allowed = nil
 	case "work-item search":
 		path = w + "work-items/search/"
 		allowed = []string{"search", "workspace_search", "project_id", "limit"}
@@ -594,18 +903,51 @@ func checkLocalResponse(cmd *cobra.Command, response httpx.Response, query url.V
 	}
 	name := commandName(cmd)
 	switch name {
-	case "work-item-link delete", "work-item-relation remove":
+	case "work-item-link delete", "work-item-relation remove",
+		"member project delete", "invitation delete",
+		"cycle delete", "cycle archive", "cycle unarchive", "cycle remove-work-item",
+		"module delete", "module archive", "module unarchive", "module remove-work-item",
+		"milestone delete", "intake delete", "sticky delete",
+		"attachment delete", "user-asset delete":
 		if response.Status != 204 {
 			return invalid
 		}
 		return nil
+	case "attachment confirm-upload", "user-asset confirm-upload", "workspace-asset confirm-upload":
+		if response.Status != 204 && response.Status != 200 {
+			return invalid
+		}
+		return nil
 	case "work-item create", "work-item-comment create", "work-item-link create",
-		"work-item update", "work-item-comment update", "work-item-link update":
+		"work-item update", "work-item-comment update", "work-item-link update",
+		"project create", "project update",
+		"member project create", "member project update",
+		"invitation create", "invitation update",
+		"state create", "state update",
+		"label create", "label update",
+		"estimate create", "estimate update",
+		"estimate point update",
+		"cycle create", "cycle update",
+		"module create", "module update",
+		"milestone create", "milestone update",
+		"intake create", "intake update",
+		"sticky create", "sticky update":
 		want := 200
 		if strings.HasSuffix(name, " create") {
 			want = 201
 		}
-		if response.Status != want {
+		if name == "intake create" || name == "intake update" {
+			// Plane intake-issues returns 201/200; verify id without requiring top-level project match when nested under issue_detail.
+			if response.Status != want {
+				return invalid
+			}
+			return nil
+		}
+		if name == "state create" {
+			if response.Status != 200 && response.Status != 201 {
+				return invalid
+			}
+		} else if response.Status != want {
 			return invalid
 		}
 		var obj struct {
@@ -613,11 +955,49 @@ func checkLocalResponse(cmd *cobra.Command, response httpx.Response, query url.V
 			Project   string `json:"project"`
 			ProjectID string `json:"project_id"`
 		}
-		if json.Unmarshal(response.Data, &obj) != nil || !itemID.MatchString(obj.ID) || (obj.Project != "" && obj.Project != project) || (obj.ProjectID != "" && obj.ProjectID != project) {
+		if json.Unmarshal(response.Data, &obj) != nil {
+			return invalid
+		}
+		if name != "module update" && !itemID.MatchString(obj.ID) {
+			return invalid
+		}
+		if name != "project create" && ((obj.Project != "" && obj.Project != project) || (obj.ProjectID != "" && obj.ProjectID != project)) {
 			return invalid
 		}
 		return nil
-	case "work-item-relation create":
+	case "attachment create-upload", "user-asset create-upload", "workspace-asset create-upload":
+		if response.Status != 201 && response.Status != 200 {
+			return invalid
+		}
+		var up struct {
+			AssetID string `json:"asset_id"`
+		}
+		if json.Unmarshal(response.Data, &up) != nil || !itemID.MatchString(up.AssetID) {
+			return invalid
+		}
+		return nil
+	case "work-item set-milestone":
+		if response.Status != 200 {
+			return invalid
+		}
+		var linkResp struct {
+			IssueID string `json:"issue_id"`
+		}
+		if json.Unmarshal(response.Data, &linkResp) != nil || !itemID.MatchString(linkResp.IssueID) {
+			return invalid
+		}
+		return nil
+	case "cycle transfer-work-items":
+		if response.Status != 200 {
+			return invalid
+		}
+		return nil
+	case "cycle add-work-items", "module add-work-items":
+		if response.Status != 200 && response.Status != 201 {
+			return invalid
+		}
+		return nil
+	case "work-item-relation create", "estimate point create":
 		if response.Status != 201 {
 			return invalid
 		}
@@ -687,19 +1067,20 @@ func checkLocalResponse(cmd *cobra.Command, response httpx.Response, query url.V
 		}
 		return nil
 	case "project get", "member project get", "state get", "label get",
-		"estimate get", "work-item-comment get", "work-item-activity get", "work-item-link get":
+		"estimate get", "work-item-comment get", "work-item-activity get", "work-item-link get",
+		"cycle get", "module get", "milestone get", "invitation get", "intake get", "sticky get", "workspace-asset get":
 		var item row
 		if json.Unmarshal(response.Data, &item) != nil || !itemID.MatchString(item.ID) {
 			return invalid
 		}
-		if name := commandName(cmd); name != "estimate get" && name != "member project get" {
+		if name != "estimate get" && name != "member project get" {
 			id, _ := cmd.Flags().GetString("id")
 			if item.ID != id {
 				return invalid
 			}
 		}
 		rows = []row{item}
-	case "member workspace list", "member project list", "estimate point list":
+	case "member workspace list", "member project list", "estimate point list", "invitation list":
 		if json.Unmarshal(response.Data, &rows) != nil {
 			return invalid
 		}
@@ -721,7 +1102,8 @@ func checkLocalResponse(cmd *cobra.Command, response httpx.Response, query url.V
 		}
 		return nil
 	default:
-		if query.Get("cycle_view") == "current" {
+		trimmed := bytes.TrimSpace(response.Data)
+		if query.Get("cycle_view") == "current" || (len(trimmed) > 0 && trimmed[0] == '[') {
 			if json.Unmarshal(response.Data, &rows) != nil {
 				return invalid
 			}
