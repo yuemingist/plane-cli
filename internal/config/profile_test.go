@@ -112,11 +112,43 @@ func TestDailyProfileStoreNoSecretsAndConflicts(t *testing.T) {
 		}
 	}
 
+	// Explicit prod opt-in succeeds for self-hosted URL, stays blocked for plane.so,
+	// and rejects unapproved prod entries tampered on disk.
+	prodProf, err := ValidateProfileWithOptions(Profile{
+		Environment:  "prod",
+		BaseURL:      "http://119.29.166.66:8000",
+		Workspace:    "haveshu",
+		Project:      testProjectID,
+		Role:         "qa",
+		ProdApproved: true,
+	}, false, true)
+	if err != nil || !prodProf.ProdApproved || prodProf.Environment != "prod" {
+		t.Fatalf("expected approved prod profile, got %+v err=%v", prodProf, err)
+	}
+	if _, err := ValidateProfileWithOptions(Profile{
+		Environment:  "prod",
+		BaseURL:      "https://app.plane.so",
+		Workspace:    "haveshu",
+		Project:      testProjectID,
+		Role:         "qa",
+		ProdApproved: true,
+	}, false, true); err == nil {
+		t.Fatal("expected rejection for *.plane.so even with allowProd=true")
+	}
+
 	// Unknown credential field injected into profiles.json must be rejected.
 	if err := os.WriteFile(profilePath, []byte(`{"version":1,"default_profile":"dev-qa","profiles":{"dev-qa":{"environment":"dev","base_url":"http://localhost:8000","api_version":"v1","workspace":"haveshu","project":"`+testProjectID+`","role":"qa","mode":"read-only","api_key":"secret"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, _, err := ResolveDailyProfile(nil, os.Getenv); err == nil {
 		t.Fatal("expected rejection when secret field is present in profile file")
+	}
+
+	// Tampering environment="prod" without prod_approved=true must fail closed.
+	if err := os.WriteFile(profilePath, []byte(`{"version":1,"default_profile":"tamper-prod","profiles":{"tamper-prod":{"environment":"prod","base_url":"http://119.29.166.66:8000","api_version":"v1","workspace":"haveshu","project":"`+testProjectID+`","role":"qa","mode":"read-only"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := ResolveDailyProfile(nil, os.Getenv); err == nil {
+		t.Fatal("expected rejection when environment=prod lacks prod_approved=true")
 	}
 }
