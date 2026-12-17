@@ -268,6 +268,7 @@ func recordControlledAudit(cmd *cobra.Command, r config.Resolved, p config.Profi
 	spec, isHigh := highImpactSpec(commandName(cmd))
 	_ = config.AppendAuditLog(cmd.Context(), config.AuditEntry{
 		Timestamp:         time.Now().UTC().Format(time.RFC3339Nano),
+		Environment:       p.Environment,
 		Profile:           r.Name,
 		Role:              p.Role,
 		Command:           commandName(cmd),

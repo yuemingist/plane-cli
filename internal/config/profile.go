@@ -25,13 +25,14 @@ var AllowedRoles = []string{"owner", "pm", "product", "tech", "fe", "be", "qa", 
 
 // Profile stores strictly nonsecret daily target configuration for HaveShu roles.
 type Profile struct {
-	Environment string `json:"environment"`
-	BaseURL     string `json:"base_url"`
-	APIVersion  string `json:"api_version"`
-	Workspace   string `json:"workspace"`
-	Project     string `json:"project"`
-	Role        string `json:"role"`
-	Mode        string `json:"mode"`
+	Environment  string `json:"environment"`
+	BaseURL      string `json:"base_url"`
+	APIVersion   string `json:"api_version"`
+	Workspace    string `json:"workspace"`
+	Project      string `json:"project"`
+	Role         string `json:"role"`
+	Mode         string `json:"mode"`
+	ProdApproved bool   `json:"prod_approved,omitempty"`
 }
 
 // ProfileFile persists named daily nonsecret profiles separately from test launchers.
@@ -73,19 +74,32 @@ func isCloudHost(host string) bool {
 	return h == "plane.so" || strings.HasSuffix(h, ".plane.so")
 }
 
-// ValidateProfile checks nonsecret daily profile constraints and blocks cloud/v2 drift.
+// ValidateProfile checks nonsecret daily profile constraints and blocks cloud/prod/v2 drift.
 func ValidateProfile(p Profile) (Profile, error) {
-	return ValidateProfileWithMode(p, false)
+	return ValidateProfileWithOptions(p, false, false)
 }
 
 // ValidateProfileWithMode validates daily profiles with explicit controlled-write opt-in.
 func ValidateProfileWithMode(p Profile, allowControlled bool) (Profile, error) {
+	return ValidateProfileWithOptions(p, allowControlled, false)
+}
+
+// ValidateProfileWithOptions validates daily profiles with explicit controlled-write and self-hosted prod opt-ins.
+func ValidateProfileWithOptions(p Profile, allowControlled, allowProd bool) (Profile, error) {
 	if p.Environment == "" {
 		p.Environment = "dev"
 	}
 	switch strings.ToLower(p.Environment) {
-	case "cloud", "prod", "production":
-		return p, errors.New("日常只读模式默认仅面向开发/隔离环境，禁止配置云端或生产环境")
+	case "cloud":
+		return p, errors.New("日常模式禁止配置云端环境")
+	case "prod", "production":
+		if !allowProd {
+			return p, errors.New("日常配置默认仅面向开发/隔离环境；配置自有生产环境须显式传入 --allow-prod")
+		}
+		p.Environment = strings.ToLower(p.Environment)
+		p.ProdApproved = true
+	default:
+		p.ProdApproved = false
 	}
 	if p.APIVersion == "" {
 		p.APIVersion = "v1"
@@ -207,6 +221,7 @@ func UpdateDailyProfiles(ctx context.Context, change func(*ProfileFile) error) (
 // AuditEntry records a sanitized nonsecret mutation audit line in audit.jsonl.
 type AuditEntry struct {
 	Timestamp         string `json:"timestamp"`
+	Environment       string `json:"environment,omitempty"`
 	Profile           string `json:"profile,omitempty"`
 	Role              string `json:"role,omitempty"`
 	Command           string `json:"command"`
@@ -278,7 +293,7 @@ func ResolveDailyProfileWithMode(flags map[string]string, getenv func(string) st
 	if !ok {
 		return Resolved{}, Profile{}, "", errors.New("指定的 profile 不存在")
 	}
-	p, err = ValidateProfileWithMode(p, allowControlled)
+	p, err = ValidateProfileWithOptions(p, allowControlled, p.ProdApproved)
 	if err != nil {
 		return Resolved{}, Profile{}, "", err
 	}

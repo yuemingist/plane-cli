@@ -256,8 +256,21 @@ func TestLocalV1DailyProfileAndRole(t *testing.T) {
 		t.Fatal("missing config triggered HTTP request")
 	}
 
-	// Reject cloud host when saving profile.
+	// Reject cloud host when saving profile, even with --allow-prod.
 	localInvoke(t, c, []string{"profile", "set", "bad", "--base-url", "https://app.plane.so", "--workspace", "demo", "--project", approved, "--role", "pm"}, 1)
+	localInvoke(t, c, []string{"profile", "set", "bad-cloud", "--environment", "prod", "--allow-prod", "--base-url", "https://app.plane.so", "--workspace", "demo", "--project", approved, "--role", "pm"}, 1)
+
+	// Reject environment=prod without explicit --allow-prod, succeed with --allow-prod on self-hosted URL.
+	localInvoke(t, c, []string{"profile", "set", "bad-prod", "--environment", "prod", "--base-url", s.URL, "--workspace", "demo", "--project", approved, "--role", "pm"}, 1)
+	prodOut := localInvoke(t, c, []string{"profile", "set", "prod-qa", "--environment", "prod", "--allow-prod", "--base-url", s.URL, "--workspace", "demo", "--project", approved, "--role", "qa"}, 0)
+	if !strings.Contains(prodOut, `"prod_approved":true`) {
+		t.Fatalf("expected prod_approved=true in output: %s", prodOut)
+	}
+	localInvoke(t, c, []string{"--profile", "prod-qa", "--role", "qa", "project", "list"}, 0)
+	if calls.Load() != 1 {
+		t.Fatalf("expected 1 HTTP call from prod-qa, got %d", calls.Load())
+	}
+	calls.Store(0)
 
 	// Reject v2 when saving profile.
 	localInvoke(t, c, []string{"profile", "set", "bad", "--api-version", "v2", "--base-url", s.URL, "--workspace", "demo", "--project", approved, "--role", "pm"}, 7)

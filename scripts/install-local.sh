@@ -5,9 +5,20 @@
 set -eu
 
 REPO_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+BIN_NAME=${HAVESHU_BIN_NAME:-"plane-cli"}
+case "$BIN_NAME" in
+  ""|*/*|*" "*)
+    printf '无效的 HAVESHU_BIN_NAME=%s\n' "$BIN_NAME" >&2
+    exit 2
+    ;;
+esac
 BIN_DIR=${HAVESHU_BIN_DIR:-"$HOME/.local/bin"}
-STATE_DIR=${HAVESHU_INSTALL_STATE_DIR:-"$HOME/.local/share/haveshu-plane-cli"}
-DEST="$BIN_DIR/plane-cli"
+STATE_SUBDIR="haveshu-plane-cli"
+if [ "$BIN_NAME" != "plane-cli" ]; then
+  STATE_SUBDIR="haveshu-$BIN_NAME"
+fi
+STATE_DIR=${HAVESHU_INSTALL_STATE_DIR:-"$HOME/.local/share/$STATE_SUBDIR"}
+DEST="$BIN_DIR/$BIN_NAME"
 MANIFEST="$STATE_DIR/install-manifest.json"
 BACKUP_DIR="$STATE_DIR/backups"
 TARGET_MODE=${HAVESHU_MODE:-"readonly"}
@@ -57,6 +68,7 @@ usage() {
 用法: sh scripts/install-local.sh <install|upgrade|rollback|uninstall|status> [--build] [--controlled]
 环境变量（可选）:
   HAVESHU_BIN_DIR            安装目录（默认 ~/.local/bin）
+  HAVESHU_BIN_NAME           安装命令名（默认 plane-cli，如 plane-cli-prod）
   HAVESHU_INSTALL_STATE_DIR  安装元数据与回退备份目录（默认 ~/.local/share/haveshu-plane-cli）
   HAVESHU_MODE               安装模式 readonly（默认）或 controlled
   HAVESHU_SOURCE_BIN         源二进制路径（默认按当前 OS/Arch 与模式自动匹配 .bin/out/ 下产物）
@@ -109,7 +121,7 @@ PY
 
 check_path_conflicts() {
   printf '=== PATH 与同名前缀检查 ===\n'
-  active=$(command -v plane-cli 2>/dev/null || true)
+  active=$(command -v "$BIN_NAME" 2>/dev/null || true)
   printf '当前 PATH 命中: %s\n' "${active:-未命中}"
   in_path=0
   old_ifs=$IFS
@@ -119,7 +131,7 @@ check_path_conflicts() {
     if [ "$dir" = "$BIN_DIR" ]; then
       in_path=1
     fi
-    cand="$dir/plane-cli"
+    cand="$dir/$BIN_NAME"
     if [ -x "$cand" ]; then
       ver=$(inspect_binary_json "$cand")
       sha=$(sha256_file "$cand")
