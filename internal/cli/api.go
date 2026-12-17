@@ -43,12 +43,17 @@ func apiRequest(cmd *cobra.Command, method string, segments []string, query url.
 	if dry {
 		if mutation && localMode() {
 			recordControlledAudit(cmd, r, profile, method, target, len(body), true, expectedUpdatedAt, "dry_run", 0, 0, "")
-			return output.Success(cmd.OutOrStdout(), commandName(cmd), controlledDryRunPayload(method, target, r.APIVersion, body, expectedUpdatedAt))
+			return output.Success(cmd.OutOrStdout(), commandName(cmd), controlledDryRunPayload(commandName(cmd), method, target, r.APIVersion, body, expectedUpdatedAt))
 		}
 		return output.Success(cmd.OutOrStdout(), commandName(cmd), map[string]any{"method": method, "url": target, "body_present": len(body) != 0, "api_version": r.APIVersion, "requires_confirmation": destructive, "dry_run": true})
 	}
 	if (destructive || (mutation && localMode())) && !yes {
 		return &output.Error{Code: "confirmation_required", Message: "This operation requires --yes", Command: commandName(cmd), Exit: 2}
+	}
+	if mutation && localMode() {
+		if err := checkHighImpactApproval(cmd, r, profile, method, target, len(body)); err != nil {
+			return err
+		}
 	}
 	_, request := r.Deadlines()
 	ctx := cmd.Context()

@@ -29,18 +29,44 @@ exec docker run --rm --pull=never --network none --cap-drop ALL --security-opt n
   -v "$PWD:/src:ro" -v "$PWD/.bin/mod:/go/pkg/mod:ro" -v "$PWD/.bin/cache:/cache" -v "$PWD/.bin/out:/out" \
   -w /src "$image" sh -ec '
     mkdir -m 700 /tmp/home
+    build_one() {
+      b_os=$1; b_arch=$2; b_mode=$3; b_out=$4
+      if [ -n "$b_os" ] && [ -n "$b_arch" ]; then
+        export GOOS="$b_os" GOARCH="$b_arch" CGO_ENABLED=0
+      fi
+      go build -mod=readonly -ldflags "-X github.com/foae/plane-cli/v2/internal/cli.localOnly=$b_mode -X main.commit=$PLANE_CLI_COMMIT" -o "$b_out" ./cmd/plane-cli
+    }
     case "$1" in
-      build|darwin|build-controlled|darwin-controlled)
-        target=/out/plane-cli
-        flag_mode=1
-        case "$1" in
-          darwin) export GOOS=darwin GOARCH=arm64 CGO_ENABLED=0; target=/out/plane-cli-darwin-arm64 ;;
-          build-controlled) flag_mode=rw; target=/out/plane-cli-controlled ;;
-          darwin-controlled) export GOOS=darwin GOARCH=arm64 CGO_ENABLED=0; flag_mode=rw; target=/out/plane-cli-controlled-darwin-arm64 ;;
-        esac
-        go build -mod=readonly -ldflags "-X github.com/foae/plane-cli/v2/internal/cli.localOnly=$flag_mode -X main.commit=$PLANE_CLI_COMMIT" -o "$target" ./cmd/plane-cli ;;
+      build) build_one "" "" 1 /out/plane-cli ;;
+      build-controlled) build_one "" "" rw /out/plane-cli-controlled ;;
+      darwin|darwin-arm64) build_one darwin arm64 1 /out/plane-cli-darwin-arm64 ;;
+      darwin-amd64) build_one darwin amd64 1 /out/plane-cli-darwin-amd64 ;;
+      linux-arm64) build_one linux arm64 1 /out/plane-cli-linux-arm64 ;;
+      linux-amd64) build_one linux amd64 1 /out/plane-cli-linux-amd64 ;;
+      darwin-controlled|darwin-arm64-controlled) build_one darwin arm64 rw /out/plane-cli-controlled-darwin-arm64 ;;
+      darwin-amd64-controlled) build_one darwin amd64 rw /out/plane-cli-controlled-darwin-amd64 ;;
+      linux-arm64-controlled) build_one linux arm64 rw /out/plane-cli-controlled-linux-arm64 ;;
+      linux-amd64-controlled) build_one linux amd64 rw /out/plane-cli-controlled-linux-amd64 ;;
+      cross)
+        : > /out/SHA256SUMS.readonly
+        for b_os in darwin linux; do
+          for b_arch in arm64 amd64; do
+            out="/out/plane-cli-$b_os-$b_arch"
+            build_one "$b_os" "$b_arch" 1 "$out"
+            (cd /out && sha256sum "plane-cli-$b_os-$b_arch" >> /out/SHA256SUMS.readonly)
+          done
+        done ;;
+      cross-controlled)
+        : > /out/SHA256SUMS.controlled
+        for b_os in darwin linux; do
+          for b_arch in arm64 amd64; do
+            out="/out/plane-cli-controlled-$b_os-$b_arch"
+            build_one "$b_os" "$b_arch" rw "$out"
+            (cd /out && sha256sum "plane-cli-controlled-$b_os-$b_arch" >> /out/SHA256SUMS.controlled)
+          done
+        done ;;
       test) go test -mod=readonly -count=1 -timeout=20m ./... ;;
       focused) go test -mod=readonly -count=1 -run "^TestLocalV1" -v ./internal/cli ;;
       run) shift; export PLANE_CLI_TEST_LAUNCHER=1 PLANE_CLI_LOCAL_BASE_URL=http://127.0.0.1:8000 PLANE_CLI_LOCAL_WORKSPACE=demo PLANE_CLI_LOCAL_PROJECT=11111111-1111-4111-8111-111111111111; exec /out/plane-cli "$@" ;;
-      *) echo "expected prepare/build/darwin/build-controlled/darwin-controlled/test/focused/run/native/native-test" >&2; exit 2 ;;
+      *) echo "expected prepare/build/darwin(-arm64|-amd64)/linux-(arm64|amd64)/cross[-controlled]/test/focused/run/native/native-test" >&2; exit 2 ;;
     esac' sh "$@" </dev/null

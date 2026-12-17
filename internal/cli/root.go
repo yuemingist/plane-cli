@@ -122,6 +122,7 @@ func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]
 		if localWriteCapable() {
 			root.Short = "HaveShu Plane CLI（本机受控读写 v1 模式）— local controlled API v1"
 			root.PersistentFlags().String("if-unmodified-since", "", "并发控制：期望目标资源当前的 updated_at 时间戳")
+			root.PersistentFlags().Bool("allow-high-impact", false, "高影响/不可逆操作二道确认：仅在已获明哥/人工审批后使用（需配合 --yes）")
 		}
 	}
 	root.CompletionOptions.DisableDefaultCmd = true

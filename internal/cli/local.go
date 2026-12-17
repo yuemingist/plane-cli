@@ -133,6 +133,9 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 		if !localAllowed(name) {
 			continue
 		}
+		if _, isCustom := findCustomSpec(name); isCustom {
+			continue
+		}
 		if name == "work-item list" {
 			d.Summary = "列出批准项目的工作项（--scope project，仅只读）"
 		} else {
