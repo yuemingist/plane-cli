@@ -187,7 +187,7 @@ func controlledDryRunPayload(cmdName, method, target, apiVersion string, body []
 	return payload
 }
 
-func preflightControlledConcurrency(cmd *cobra.Command, r config.Resolved, client *httpx.Client, header, token, method, target string) error {
+func preflightControlledConcurrency(cmd *cobra.Command, r config.Resolved, p config.Profile, client *httpx.Client, header, token, method, target string) error {
 	if cmd.Flags().Lookup("if-unmodified-since") == nil || !cmd.Flags().Changed("if-unmodified-since") {
 		return nil
 	}
@@ -243,7 +243,7 @@ func preflightControlledConcurrency(cmd *cobra.Command, r config.Resolved, clien
 		}
 	}
 	if snap.UpdatedAt != expected {
-		recordControlledAudit(cmd, r, config.Profile{Role: ""}, method, target, 0, false, expected, "conflict", resp.Status, 1, "concurrency_conflict")
+		recordControlledAudit(cmd, r, p, method, target, 0, false, expected, "conflict", resp.Status, 1, "concurrency_conflict")
 		return &output.Error{
 			Code:       "concurrency_conflict",
 			Message:    "目标资源已变更（updated_at 不一致），已取消写入请先重新读取最新状态",

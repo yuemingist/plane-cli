@@ -85,7 +85,7 @@ func apiRequest(cmd *cobra.Command, method string, segments []string, query url.
 		client.IfMatch, _ = cmd.Flags().GetString("if-match")
 	}
 	if mutation && localMode() {
-		if err := preflightControlledConcurrency(cmd, r, client, credential.Header, credential.Token, method, target); err != nil {
+		if err := preflightControlledConcurrency(cmd, r, profile, client, credential.Header, credential.Token, method, target); err != nil {
 			return err
 		}
 	}

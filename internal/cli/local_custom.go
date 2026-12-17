@@ -775,9 +775,9 @@ var s5CustomSpecs = []customSpec{
 	// S5.3: Notifications, Preferences, Reminders & User Settings
 	{
 		Path: []string{"notification", "list"}, Handler: "notification-list",
-		Summary: "分页列出当前用户的收件箱通知", SideEffect: "read",
+		Summary: "列出当前用户的收件箱通知（支持数组或分页对象）", SideEffect: "read",
 		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/users/notifications/",
-		ResponseFmt: "page", ExpectedOK: []int{200}, QueryFlags: []string{"cursor", "per-page"}, AllowAll: true,
+		ResponseFmt: "array_or_page", ExpectedOK: []int{200}, QueryFlags: []string{"cursor", "per-page"}, AllowAll: true,
 	},
 	{
 		Path: []string{"notification", "unread"}, Handler: "notification-unread",
@@ -1170,6 +1170,19 @@ func localCustomValidateResponse(cmd *cobra.Command, response httpx.Response, pr
 		}
 		return true, nil
 	case "page":
+		var page map[string]json.RawMessage
+		if json.Unmarshal(response.Data, &page) != nil || page["results"] == nil {
+			return true, invalid
+		}
+		if _, _, err := nextPage(page, "v1", query); err != nil {
+			return true, invalid
+		}
+		return true, nil
+	case "array_or_page":
+		trimmed := bytes.TrimSpace(response.Data)
+		if len(trimmed) > 0 && trimmed[0] == '[' {
+			return true, nil
+		}
 		var page map[string]json.RawMessage
 		if json.Unmarshal(response.Data, &page) != nil || page["results"] == nil {
 			return true, invalid

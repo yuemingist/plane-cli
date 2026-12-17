@@ -590,7 +590,7 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 			t.Fatalf("audit.jsonl missing: %v", err)
 		}
 		auditText := string(auditBytes)
-		if strings.Contains(auditText, canary) || !strings.Contains(auditText, `"outcome":"conflict"`) || !strings.Contains(auditText, `"outcome":"outcome_unknown"`) || !strings.Contains(auditText, `"dry_run":true`) {
+		if strings.Contains(auditText, canary) || !strings.Contains(auditText, `"outcome":"conflict"`) || !strings.Contains(auditText, `"environment":"dev"`) || !strings.Contains(auditText, `"outcome":"outcome_unknown"`) || !strings.Contains(auditText, `"dry_run":true`) {
 			t.Fatalf("unexpected audit log contents: %s", auditText)
 		}
 	})
@@ -805,6 +805,12 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 				fmt.Fprintf(w, `{"id":"%s","name":"Page1"}`, item)
 			case r.Method == "POST" && (strings.HasSuffix(r.URL.Path, "/notifications/"+id3+"/read/") || strings.HasSuffix(r.URL.Path, "/notifications/mark-all-read/")):
 				fmt.Fprint(w, `{"ok":true}`)
+			case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/users/notifications/"):
+				if r.URL.Query().Get("cursor") != "" {
+					fmt.Fprint(w, `{"results":[],"next_page_results":false,"next_cursor":"1:1:0"}`)
+				} else {
+					fmt.Fprint(w, `[]`)
+				}
 			case r.Method == "GET" && (strings.HasSuffix(r.URL.Path, "/notifications/unread/") || strings.HasSuffix(r.URL.Path, "/notification-preferences/") || strings.HasSuffix(r.URL.Path, "/users/me/settings/") || strings.HasSuffix(r.URL.Path, "/due-date-reminder-settings/")):
 				fmt.Fprint(w, `{"ok":true}`)
 			case r.Method == "PATCH" && (strings.HasSuffix(r.URL.Path, "/notification-preferences/") || strings.HasSuffix(r.URL.Path, "/due-date-reminder-settings/")):
@@ -847,6 +853,8 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 			{"wiki", "tree"},
 			{"page-template", "create", "--body-file", tplFile, "--yes"},
 			{"page-template", "instantiate", "--template-id", id3, "--body-file", instFile, "--yes", "--allow-high-impact"},
+			{"notification", "list"},
+			{"notification", "list", "--cursor", "1:0:0", "--per-page", "10"},
 			{"notification", "unread"},
 			{"notification", "mark-read", "--id", id3, "--yes"},
 			{"notification", "mark-all-read", "--yes"},
