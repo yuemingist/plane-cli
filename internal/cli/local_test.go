@@ -765,4 +765,83 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 			localInvoke(t, c, args, 0)
 		}
 	})
+
+	t.Run("controlled-write-s5-ops", func(t *testing.T) {
+		id3 := "33333333-3333-4333-8333-333333333333"
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/search/"):
+				fmt.Fprint(w, `{"issues":[]}`)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/views/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","project":"%s","name":"V1"}`, id3, approved)
+			case r.Method == "PUT" && strings.HasSuffix(r.URL.Path, "/views/"+id3+"/members/"):
+				fmt.Fprint(w, `{"members":[]}`)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/views/"+id3+"/publish/"):
+				fmt.Fprint(w, `{"published":true,"anchor":"pub_anchor_1"}`)
+			case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/public/anchor/pub_anchor_1/view/meta/"):
+				fmt.Fprint(w, `{"read_only":true}`)
+			case r.Method == "GET" && (strings.HasSuffix(r.URL.Path, "/pages/") || strings.HasSuffix(r.URL.Path, "/wiki/tree/") || strings.HasSuffix(r.URL.Path, "/pages-summary/")):
+				fmt.Fprint(w, `{"results":[]}`)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/page-templates/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","project":"%s","name":"Tpl1"}`, id3, approved)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/page-templates/"+id3+"/instantiate/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","name":"Page1"}`, item)
+			case r.Method == "POST" && (strings.HasSuffix(r.URL.Path, "/notifications/"+id3+"/read/") || strings.HasSuffix(r.URL.Path, "/notifications/mark-all-read/")):
+				fmt.Fprint(w, `{"ok":true}`)
+			case r.Method == "GET" && (strings.HasSuffix(r.URL.Path, "/notifications/unread/") || strings.HasSuffix(r.URL.Path, "/notification-preferences/") || strings.HasSuffix(r.URL.Path, "/users/me/settings/") || strings.HasSuffix(r.URL.Path, "/due-date-reminder-settings/")):
+				fmt.Fprint(w, `{"ok":true}`)
+			case r.Method == "PATCH" && (strings.HasSuffix(r.URL.Path, "/notification-preferences/") || strings.HasSuffix(r.URL.Path, "/due-date-reminder-settings/")):
+				fmt.Fprint(w, `{"enabled":true}`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(s.Close)
+
+		cfgDir := filepath.Join(t.TempDir(), "s5-cfg")
+		t.Setenv("PLANE_CLI_LOCAL", "rw")
+		t.Setenv("PLANE_CLI_CONFIG_DIR", cfgDir)
+		t.Setenv("PLANE_CLI_API_KEY", canary)
+		c := workItemCatalog(t)
+		localInvoke(t, c, []string{"profile", "set", "s5-pm", "--base-url", s.URL, "--workspace", "demo", "--project", approved, "--role", "pm", "--mode", "controlled-write", "--default"}, 0)
+
+		tmp := t.TempDir()
+		viewFile := filepath.Join(tmp, "v.json")
+		memFile := filepath.Join(tmp, "m.json")
+		tplFile := filepath.Join(tmp, "t.json")
+		instFile := filepath.Join(tmp, "i.json")
+		prefFile := filepath.Join(tmp, "p.json")
+		remFile := filepath.Join(tmp, "r.json")
+		_ = os.WriteFile(viewFile, []byte(`{"name":"V1","access":1,"filters":{}}`), 0o600)
+		_ = os.WriteFile(memFile, []byte(`{"member_ids":["`+id3+`"]}`), 0o600)
+		_ = os.WriteFile(tplFile, []byte(`{"name":"Tpl1","page_title":"Page1"}`), 0o600)
+		_ = os.WriteFile(instFile, []byte(`{"project_id":"`+approved+`"}`), 0o600)
+		_ = os.WriteFile(prefFile, []byte(`{"email_notification":false}`), 0o600)
+		_ = os.WriteFile(remFile, []byte(`{"enabled":true,"lead_days":3}`), 0o600)
+
+		for _, args := range [][]string{
+			{"search", "global", "--search", "Auth"},
+			{"saved-view", "create", "--body-file", viewFile, "--yes"},
+			{"saved-view", "share-set", "--view-id", id3, "--body-file", memFile, "--yes"},
+			{"saved-view", "publish", "--view-id", id3, "--yes"},
+			{"published-view", "get-meta", "--anchor", "pub_anchor_1"},
+			{"page", "list"},
+			{"page", "summary"},
+			{"wiki", "tree"},
+			{"page-template", "create", "--body-file", tplFile, "--yes"},
+			{"page-template", "instantiate", "--template-id", id3, "--body-file", instFile, "--yes"},
+			{"notification", "unread"},
+			{"notification", "mark-read", "--id", id3, "--yes"},
+			{"notification", "mark-all-read", "--yes"},
+			{"notification", "preference-set", "--body-file", prefFile, "--yes"},
+			{"user", "settings"},
+			{"reminder", "set", "--body-file", remFile, "--yes"},
+		} {
+			localInvoke(t, c, args, 0)
+		}
+	})
 }
