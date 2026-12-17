@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -427,5 +428,92 @@ func TestLocalSkillInstallSafetyAndChecks(t *testing.T) {
 	code, _, _ = invokeWithBuild(t, c, []string{"skill", "export", "--dir", exportRoot, "--overwrite"}, nil, buildA)
 	if code != 0 {
 		t.Fatalf("export --overwrite failed: %d", code)
+	}
+}
+
+func TestLocalSkillRollbackPaths(t *testing.T) {
+	root := privateTempDir(t)
+	t.Setenv("HOME", root)
+	t.Setenv("PLANE_CLI_LOCAL", "1")
+	t.Setenv("PLANE_CLI_API_KEY", canary)
+	c := workItemCatalog(t)
+	buildA := Build{Version: "dev", Commit: "0123456789abcdef0123456789abcdef01234567"}
+	buildB := Build{Version: "dev", Commit: "fedcba9876543210fedcba9876543210fedcba98"}
+
+	origRename := testSkillDirOps.rename
+	t.Cleanup(func() { testSkillDirOps.rename = origRename })
+
+	// 1. Replace fails after backup; rollback succeeds cleanly and restores buildA.
+	skillsRoot := filepath.Join(root, "skills-rb-ok")
+	if code, _, diag := invokeWithBuild(t, c, []string{"skill", "install", "--skills-dir", skillsRoot, "--yes"}, nil, buildA); code != 0 {
+		t.Fatalf("setup buildA install failed: %d %s", code, diag)
+	}
+	step := 0
+	testSkillDirOps.rename = func(r *os.Root, oldname, newname string) error {
+		step++
+		if step == 2 && newname == "plane-cli" {
+			return errors.New("injected replace failure")
+		}
+		return origRename(r, oldname, newname)
+	}
+	code, _, diag := invokeWithBuild(t, c, []string{"skill", "install", "--skills-dir", skillsRoot, "--overwrite", "--yes"}, nil, buildB)
+	if code != 1 || !strings.Contains(diag, `"configuration_error"`) || !strings.Contains(diag, "original directory restored") || strings.Contains(diag, canary) {
+		t.Fatalf("rollback-restored install unexpected result: code=%d diag=%s", code, diag)
+	}
+	testSkillDirOps.rename = origRename
+	if code, _, checkDiag := invokeWithBuild(t, c, []string{"skill", "install", "--skills-dir", skillsRoot, "--check"}, nil, buildA); code != 0 {
+		t.Fatalf("restored buildA skill failed --check: %d %s", code, checkDiag)
+	}
+	entries, err := os.ReadDir(skillsRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".plane-cli.") {
+			t.Fatalf("unexpected leftover temp/backup dir after restore: %s", entry.Name())
+		}
+	}
+
+	// 2. Replace fails AND rollback fails; error reports backup path without leaking secrets and preserves recoverable backup.
+	skillsFailRoot := filepath.Join(root, "skills-rb-fail")
+	if code, _, diag := invokeWithBuild(t, c, []string{"skill", "install", "--skills-dir", skillsFailRoot, "--yes"}, nil, buildA); code != 0 {
+		t.Fatalf("setup buildA second install failed: %d %s", code, diag)
+	}
+	step = 0
+	testSkillDirOps.rename = func(r *os.Root, oldname, newname string) error {
+		step++
+		if step == 2 {
+			return errors.New("injected replace failure")
+		}
+		if step == 3 {
+			return errors.New("injected rollback failure")
+		}
+		return origRename(r, oldname, newname)
+	}
+	code, _, diag = invokeWithBuild(t, c, []string{"skill", "install", "--skills-dir", skillsFailRoot, "--overwrite", "--yes"}, nil, buildB)
+	if code != 1 || !strings.Contains(diag, `"configuration_error"`) || !strings.Contains(diag, "rollback from .plane-cli.bak.") || !strings.Contains(diag, "injected rollback failure") || !strings.Contains(diag, `"recovery":"`) || strings.Contains(diag, canary) {
+		t.Fatalf("double-failure rollback unexpected result: code=%d diag=%s", code, diag)
+	}
+	if _, err := os.Stat(filepath.Join(skillsFailRoot, "plane-cli")); !os.IsNotExist(err) {
+		t.Fatalf("expected plane-cli absent when rollback failed, got %v", err)
+	}
+	failEntries, err := os.ReadDir(skillsFailRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bakDir string
+	for _, entry := range failEntries {
+		if strings.HasPrefix(entry.Name(), ".plane-cli.bak.") {
+			bakDir = filepath.Join(skillsFailRoot, entry.Name())
+		}
+		if strings.HasPrefix(entry.Name(), ".plane-cli.tmp.") {
+			t.Fatalf("expected tmp dir cleaned up on rollback failure, found %s", entry.Name())
+		}
+	}
+	if bakDir == "" {
+		t.Fatal("expected recoverable .plane-cli.bak.* directory to remain on disk")
+	}
+	if _, err := os.Stat(filepath.Join(bakDir, "skill-metadata.json")); err != nil {
+		t.Fatalf("backup metadata missing: %v", err)
 	}
 }

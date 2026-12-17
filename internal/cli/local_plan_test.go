@@ -254,8 +254,10 @@ func TestLocalV1CustomPaginationAndFilters(t *testing.T) {
 	var searchQueries []string
 	var notifQueries []string
 	var notifBareMode atomic.Bool
+	var allCalls atomic.Int32
 
 	c := localFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		allCalls.Add(1)
 		switch {
 		case r.URL.Path == items:
 			lastQuery = r.URL.RawQuery
@@ -326,6 +328,39 @@ func TestLocalV1CustomPaginationAndFilters(t *testing.T) {
 	}
 	localInvoke(t, c, []string{"notification", "list", "--cursor", "invalid"}, 2)
 	localInvoke(t, c, []string{"notification", "list", "--cursor", "50:1:0", "--per-page", "20"}, 2)
+
+	// Verify cursor vs --per-page conflict blocking across N:offset:limit v1 endpoints (both read-only & controlled, live & dry-run, 0 HTTP calls),
+	// matching acceptance, and opaque-cursor exclusion for search results.
+	for _, localModeVal := range []string{"1", "rw"} {
+		t.Setenv("PLANE_CLI_LOCAL", localModeVal)
+		before := allCalls.Load()
+		for _, conflictArgs := range [][]string{
+			{"work-item", "list", "--cursor", "50:1:0", "--per-page", "20"},
+			{"work-item", "list", "--cursor", "50:1:0", "--per-page", "20", "--dry-run"},
+			{"epic", "list", "--cursor", "50:1:0", "--per-page", "20"},
+			{"epic", "list", "--cursor", "50:1:0", "--per-page", "20", "--dry-run"},
+			{"workflow", "list-change-history", "--id", id3, "--cursor", "50:1:0", "--per-page", "20"},
+			{"published-view", "list-items", "--anchor", "demo-anchor", "--cursor", "50:1:0", "--per-page", "20"},
+			{"notification", "list", "--cursor", "50:1:0", "--per-page", "20"},
+			{"notification", "list", "--cursor", "50:1:0", "--per-page", "20", "--dry-run"},
+		} {
+			localInvoke(t, c, conflictArgs, 2)
+		}
+		if allCalls.Load() != before {
+			t.Fatalf("mode=%s cursor conflict made %d network requests, want 0", localModeVal, allCalls.Load()-before)
+		}
+		for _, matchArgs := range [][]string{
+			{"work-item", "list", "--cursor", "50:1:0", "--per-page", "50"},
+			{"epic", "list", "--cursor", "50:1:0", "--per-page", "50"},
+			{"workflow", "list-change-history", "--id", id3, "--cursor", "50:1:0", "--per-page", "50"},
+			{"published-view", "list-items", "--anchor", "demo-anchor", "--cursor", "50:1:0", "--per-page", "50"},
+			{"notification", "list", "--cursor", "50:1:0", "--per-page", "50"},
+			{"search", "results", "--search", "bug", "--cursor", "50:1:0", "--per-page", "20"},
+		} {
+			localInvoke(t, c, matchArgs, 0)
+		}
+	}
+	t.Setenv("PLANE_CLI_LOCAL", "1")
 
 	notifBareMode.Store(true)
 	localInvoke(t, c, []string{"notification", "list", "--all", "--max-pages", "2"}, 5)
@@ -452,6 +487,8 @@ func TestLocalV1ShortcutsAndBodyEquivalence(t *testing.T) {
 	id3 := "33333333-3333-4333-8333-333333333333"
 	id4 := "44444444-4444-4444-8444-444444444444"
 	var bodies []map[string]any
+	var epicPatchCalls atomic.Int32
+	var epicPatchStatus atomic.Int32
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		if len(raw) > 0 {
@@ -473,6 +510,13 @@ func TestLocalV1ShortcutsAndBodyEquivalence(t *testing.T) {
 			strings.HasSuffix(r.URL.Path, "/transfer-issues/"),
 			strings.HasSuffix(r.URL.Path, "/module-issues/"):
 			fmt.Fprint(w, `{"ok":true}`)
+		case r.Method == "PATCH" && strings.Contains(r.URL.Path, "/epics/"):
+			epicPatchCalls.Add(1)
+			if epicPatchStatus.Load() == http.StatusOK {
+				fmt.Fprintf(w, `{"id":"%s","project":"%s"}`, id3, approved)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
 		case r.Method == "POST":
 			w.WriteHeader(http.StatusCreated)
 			fmt.Fprintf(w, `{"id":"%s","project":"%s"}`, id3, approved)
@@ -602,6 +646,28 @@ func TestLocalV1ShortcutsAndBodyEquivalence(t *testing.T) {
 	}
 	localInvoke(t, c, []string{"worklog", "create", "--work-item", item, "--duration-minutes", "15", "--date", "2026-12-17", "--description", "", "--yes"}, 0)
 	localInvoke(t, c, []string{"epic", "create", "--body-file", writeJSON("epic-ok.json", `{"name":"EpicA","description_json":{"type":"doc"},"state_id":"`+id3+`","parent_id":"`+id4+`"}`), "--yes"}, 0)
+
+	// Verify epic update contract (204 void): schema accuracy, 204 success + audit completed + single PATCH, and unexpected 200 rejected with exit 5.
+	epicSchema := localInvoke(t, c, []string{"schema", "epic", "update"}, 0)
+	if !strings.Contains(epicSchema, `"accepted_statuses":[204]`) || !strings.Contains(epicSchema, `"response_shape":"void"`) {
+		t.Fatalf("unexpected epic update schema: %s", epicSchema)
+	}
+	localInvoke(t, c, []string{"epic", "update", "--id", id3, "--body-file", writeJSON("epic-upd-ok.json", `{"description_json":{"type":"doc"}}`), "--yes"}, 0)
+	if epicPatchCalls.Load() != 1 {
+		t.Fatalf("expected 1 epic PATCH call, got %d", epicPatchCalls.Load())
+	}
+	epicAudit, err := os.ReadFile(filepath.Join(cfgDir, "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(epicAudit), `"command":"epic update"`) || !strings.Contains(string(epicAudit), `"outcome":"completed"`) || !strings.Contains(string(epicAudit), `"http_status":204`) {
+		t.Fatalf("expected completed 204 audit for epic update: %s", epicAudit)
+	}
+	epicPatchStatus.Store(http.StatusOK)
+	code, _, diag := invoke(t, c, []string{"epic", "update", "--id", id3, "--body-file", writeJSON("epic-upd-200.json", `{"name":"EpicBad200"}`), "--yes"}, nil)
+	if code != 5 || !strings.Contains(diag, `"invalid_response"`) || !strings.Contains(diag, `"outcome_unknown":true`) {
+		t.Fatalf("expected unexpected 200 on epic update to exit 5, got code=%d diag=%s", code, diag)
+	}
 	localInvoke(t, c, []string{"recurrence", "set", "--work-item", item, "--body-file", writeJSON("rec-ok.json", `{"enabled":true,"paused":true,"interval":1,"frequency":"weekly"}`), "--yes"}, 0)
 	localInvoke(t, c, []string{"automation", "create", "--body-file", writeJSON("auto-ok1.json", `{"name":"A1","trigger":{"state_id":"`+id3+`"},"actions":[{"type":"add_label","label_id":"`+id4+`"}]}`), "--yes", "--allow-high-impact"}, 0)
 	localInvoke(t, c, []string{"automation", "create", "--body-file", writeJSON("auto-ok2.json", `{"name":"A2","trigger":{"type":"issue_created"},"actions":[{"type":"notify_assignees"}]}`), "--yes", "--allow-high-impact"}, 0)

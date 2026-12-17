@@ -144,7 +144,7 @@ var s3AndS4CustomSpecs = []customSpec{
 		Path: []string{"epic", "update"}, Handler: "epic-update",
 		Summary: "【受控写】更新批准项目指定 Epic", SideEffect: "write",
 		Method: http.MethodPatch, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/epics/{id}/",
-		ResponseFmt: "object", ExpectedOK: []int{200}, PathFlags: []string{"id"}, RequireBody: true,
+		ResponseFmt: "void", ExpectedOK: []int{204}, PathFlags: []string{"id"}, RequireBody: true,
 	},
 	{
 		Path: []string{"epic", "delete"}, Handler: "epic-delete",
@@ -1132,7 +1132,13 @@ func localCustomValidateResponse(cmd *cobra.Command, response httpx.Response, pr
 	}
 	invalid := &output.Error{Code: "invalid_response", Message: "Unexpected local v1 response or project", Command: name, Exit: 5, APIVersion: "v1", HTTPStatus: response.Status}
 	switch op.Shape {
-	case "void", "any", "bulk_copy", "bulk_transfer", "bulk_edit":
+	case "void":
+		trimmed := bytes.TrimSpace(response.Data)
+		if len(trimmed) != 0 && !bytes.Equal(trimmed, []byte("null")) {
+			return true, invalid
+		}
+		return true, nil
+	case "any", "bulk_copy", "bulk_transfer", "bulk_edit":
 		return true, nil
 	case "object":
 		var obj struct {

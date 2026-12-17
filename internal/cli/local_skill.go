@@ -580,6 +580,16 @@ func inspectSkillInRoot(root *os.Root, name string, expected *skillassets.Bundle
 	return skillInstallState{Status: "up_to_date", Installed: &installed}, nil
 }
 
+type skillDirOps struct {
+	rename func(root *os.Root, oldname, newname string) error
+}
+
+var testSkillDirOps = skillDirOps{
+	rename: func(root *os.Root, oldname, newname string) error {
+		return root.Rename(oldname, newname)
+	},
+}
+
 func writeSkillBundle(parent string, bundle *skillassets.Bundle, replace bool) error {
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return err
@@ -673,11 +683,11 @@ func writeSkillBundle(parent string, bundle *skillassets.Bundle, replace bool) e
 	}
 
 	bakName := fmt.Sprintf(".plane-cli.bak.%d-%x", os.Getpid(), nonce)
-	if err := root.Rename("plane-cli", bakName); err != nil {
+	if err := testSkillDirOps.rename(root, "plane-cli", bakName); err != nil {
 		return err
 	}
-	if err := root.Rename(tmpName, "plane-cli"); err != nil {
-		if rerr := root.Rename(bakName, "plane-cli"); rerr != nil {
+	if err := testSkillDirOps.rename(root, tmpName, "plane-cli"); err != nil {
+		if rerr := testSkillDirOps.rename(root, bakName, "plane-cli"); rerr != nil {
 			return fmt.Errorf("replace failed (%w); rollback from %s failed (%v)", err, bakName, rerr)
 		}
 		return fmt.Errorf("replace failed (%w); original directory restored", err)

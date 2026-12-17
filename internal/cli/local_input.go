@@ -53,30 +53,62 @@ func customQueries(sp customSpec) []QueryBinding {
 	}
 	return result
 }
+func parseOffsetCursorPageSize(cur string) (uint64, bool) {
+	parts := strings.Split(cur, ":")
+	if len(parts) != 3 {
+		return 0, false
+	}
+	var vals [3]uint64
+	for i, p := range parts {
+		n, err := strconv.ParseUint(p, 10, 63)
+		if err != nil {
+			return 0, false
+		}
+		vals[i] = n
+	}
+	if vals[0] < 1 || vals[2] > 1 {
+		return 0, false
+	}
+	return vals[0], true
+}
+
+func checkLocalCursorPerPage(cmd *cobra.Command, name string, q url.Values) error {
+	if name == "search results" || len(q) == 0 {
+		return nil
+	}
+	cur := q.Get("cursor")
+	size := q.Get("per_page")
+	if cur == "" || size == "" {
+		return nil
+	}
+	curSize, ok := parseOffsetCursorPageSize(cur)
+	if !ok {
+		return nil
+	}
+	want, err := strconv.ParseUint(size, 10, 63)
+	if err != nil || want != curSize {
+		return usageError(cmd, "分页 --cursor 页长与 --per-page 不一致")
+	}
+	return nil
+}
+
 func notificationQuery(cmd *cobra.Command, q url.Values, all bool) (url.Values, error) {
 	if q == nil {
 		q = url.Values{}
 	}
 	size := q.Get("per_page")
 	if cur := q.Get("cursor"); cur != "" {
-		parts := strings.Split(cur, ":")
-		if len(parts) != 3 {
-			return nil, usageError(cmd, "通知游标格式应为 N:offset:reverse")
-		}
-		for i, p := range parts {
-			n, err := strconv.ParseUint(p, 10, 63)
-			if err != nil || (i == 0 && (n < 1 || n > 100)) || (i == 2 && n > 1) {
-				return nil, usageError(cmd, "通知分页游标无效")
-			}
+		curSize, ok := parseOffsetCursorPageSize(cur)
+		if !ok || curSize > 100 {
+			return nil, usageError(cmd, "通知分页游标无效")
 		}
 		if size != "" {
 			want, err := strconv.ParseUint(size, 10, 63)
-			curSize, _ := strconv.ParseUint(parts[0], 10, 63)
 			if err != nil || want != curSize {
 				return nil, usageError(cmd, "通知分页 --cursor 页长与 --per-page 不一致")
 			}
 		} else {
-			q.Set("per_page", parts[0])
+			q.Set("per_page", strconv.FormatUint(curSize, 10))
 		}
 	} else if size != "" || all {
 		if size == "" {

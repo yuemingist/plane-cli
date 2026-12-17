@@ -351,6 +351,9 @@ func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target str
 	if all != cmd.Flags().Changed("max-pages") {
 		return usageError(cmd, "Use --all together with --max-pages 1..10")
 	}
+	if err := checkLocalCursorPerPage(cmd, name, q); err != nil {
+		return err
+	}
 	if handled, err := localCustomCheckRequest(cmd, r, method, basePrefix, u.EscapedPath(), q, body); handled {
 		return err
 	}
