@@ -14,12 +14,12 @@ import (
 func TestOfflineProcessContract(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "plane-cli")
 	source := t.TempDir()
-	for _, dir := range []string{"cmd", "internal"} {
+	for _, dir := range []string{"cmd", "internal", "skills/local-v1"} {
 		if err := os.CopyFS(filepath.Join(source, dir), os.DirFS(filepath.Join("../..", dir))); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"go.mod", "go.sum"} {
+	for _, name := range []string{"go.mod", "go.sum", "LICENSE", "VERSION", "skillassets.go", "skillassets_both.go", "skillassets_controlled.go", "skillassets_readonly.go"} {
 		data, err := os.ReadFile(filepath.Join("../..", name))
 		if err != nil {
 			t.Fatal(err)

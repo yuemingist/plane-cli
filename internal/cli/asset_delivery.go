@@ -217,6 +217,9 @@ func apiAssetRequest(cmd *cobra.Command, method string, segments []string, query
 			}
 		}
 	}
+	if format, _ := cmd.Flags().GetString("output"); format == "table" && !mutation && !sensitive {
+		return deliverTable(cmd, data)
+	}
 	if err = output.API(cmd.OutOrStdout(), commandName(cmd), r.APIVersion, response.Status, data); err != nil {
 		if sensitive {
 			return assetDeliveryFailure(cmd, r.APIVersion, response, mutation, delivered)

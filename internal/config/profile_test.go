@@ -53,7 +53,11 @@ func TestValidateProfileConstraints(t *testing.T) {
 }
 
 func TestDailyProfileStoreNoSecretsAndConflicts(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "haveshu-cfg")
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, "haveshu-cfg")
 	profilePath := filepath.Join(dir, "profiles.json")
 	t.Setenv("PLANE_CLI_PROFILE_FILE", profilePath)
 
@@ -112,18 +116,39 @@ func TestDailyProfileStoreNoSecretsAndConflicts(t *testing.T) {
 		}
 	}
 
-	// Explicit prod opt-in succeeds for self-hosted URL, stays blocked for plane.so,
-	// and rejects unapproved prod entries tampered on disk.
+	// Explicit prod opt-in succeeds for HTTPS or loopback SSH tunnel, rejects
+	// non-loopback plaintext HTTP and *.plane.so, and rejects unapproved prod entries tampered on disk.
 	prodProf, err := ValidateProfileWithOptions(Profile{
 		Environment:  "prod",
-		BaseURL:      "http://119.29.166.66:8000",
+		BaseURL:      "https://plane.example.com",
 		Workspace:    "haveshu",
 		Project:      testProjectID,
 		Role:         "qa",
 		ProdApproved: true,
 	}, false, true)
 	if err != nil || !prodProf.ProdApproved || prodProf.Environment != "prod" {
-		t.Fatalf("expected approved prod profile, got %+v err=%v", prodProf, err)
+		t.Fatalf("expected approved HTTPS prod profile, got %+v err=%v", prodProf, err)
+	}
+	tunnelProf, err := ValidateProfileWithOptions(Profile{
+		Environment:  "prod",
+		BaseURL:      "http://127.0.0.1:18080",
+		Workspace:    "haveshu",
+		Project:      testProjectID,
+		Role:         "qa",
+		ProdApproved: true,
+	}, false, true)
+	if err != nil || !tunnelProf.ProdApproved || tunnelProf.BaseURL != "http://127.0.0.1:18080" {
+		t.Fatalf("expected approved loopback tunnel prod profile, got %+v err=%v", tunnelProf, err)
+	}
+	if _, err := ValidateProfileWithOptions(Profile{
+		Environment:  "prod",
+		BaseURL:      "http://192.0.2.10:8000",
+		Workspace:    "haveshu",
+		Project:      testProjectID,
+		Role:         "qa",
+		ProdApproved: true,
+	}, false, true); !errors.Is(err, ErrProdTransport) {
+		t.Fatalf("expected ErrProdTransport for non-loopback HTTP prod, got %v", err)
 	}
 	if _, err := ValidateProfileWithOptions(Profile{
 		Environment:  "prod",
@@ -145,7 +170,7 @@ func TestDailyProfileStoreNoSecretsAndConflicts(t *testing.T) {
 	}
 
 	// Tampering environment="prod" without prod_approved=true must fail closed.
-	if err := os.WriteFile(profilePath, []byte(`{"version":1,"default_profile":"tamper-prod","profiles":{"tamper-prod":{"environment":"prod","base_url":"http://119.29.166.66:8000","api_version":"v1","workspace":"haveshu","project":"`+testProjectID+`","role":"qa","mode":"read-only"}}}`), 0o600); err != nil {
+	if err := os.WriteFile(profilePath, []byte(`{"version":1,"default_profile":"tamper-prod","profiles":{"tamper-prod":{"environment":"prod","base_url":"https://plane.example.com","api_version":"v1","workspace":"haveshu","project":"`+testProjectID+`","role":"qa","mode":"read-only"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, _, err := ResolveDailyProfile(nil, os.Getenv); err == nil {

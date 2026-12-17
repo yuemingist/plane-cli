@@ -36,6 +36,8 @@ type Client struct {
 	RetryOn429 bool
 	// IfMatch sends an HTTP If-Match header on mutation requests when set.
 	IfMatch string
+	// Only restricted v1 callers opt into bounded, operation-specific diagnostics.
+	LocalV1Operation string
 }
 
 type Response struct {
@@ -224,6 +226,8 @@ func (c *Client) send(ctx context.Context, method, requestURL string, body json.
 		}
 		if v2 {
 			e.UpstreamCode = safeProblemCode(resp)
+		} else if c.LocalV1Operation != "" && strings.HasPrefix(requestURL, strings.TrimRight(c.base, "/")+"/api/v1/") {
+			e.UpstreamCode = safeLocalProblemCode(resp, c.LocalV1Operation)
 		}
 		_ = resp.Body.Close()
 		return result, e

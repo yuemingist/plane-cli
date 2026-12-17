@@ -42,25 +42,11 @@ func LocalBuildMetadata() (string, string) {
 	return "", ""
 }
 
-func localVersionAllowed(args []string) bool {
-	if v := os.Getenv("PLANE_CLI_API_VERSION"); v != "" && v != "v1" {
-		return false
-	}
-	for i, arg := range args {
-		if arg == "--api-version" && (i+1 == len(args) || args[i+1] != "v1") {
-			return false
-		}
-		if strings.HasPrefix(arg, "--api-version=") && arg != "--api-version=v1" {
-			return false
-		}
-	}
-	return true
-}
-
 func localAllowed(name string) bool {
 	switch name {
 	case "version", "commands", "schema",
-		"profile list", "profile show", "profile set", "profile use", "profile remove",
+		"skill show", "skill export", "skill install",
+		"profile doctor", "profile list", "profile show", "profile set", "profile use", "profile remove",
 		"user me",
 		"project list", "project get", "project summary",
 		"member workspace list", "member project list", "member project get",
@@ -84,48 +70,9 @@ func localAllowed(name string) bool {
 	return localCustomReadAllowed(name) || (localWriteCapable() && localWriteAllowed(name))
 }
 
-// Give a specific diagnostic for known disabled operations. The actual
-// boundary is the projected tree below, even for alternate Cobra spellings.
-func localUnsupported(c spec.Catalog, args []string) bool {
-	var pos []string
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			pos = append(pos, args[i+1:]...)
-			break
-		}
-		if strings.HasPrefix(arg, "--") {
-			name := strings.TrimPrefix(arg, "--")
-			if idx := strings.IndexByte(name, '='); idx >= 0 {
-				continue
-			}
-			switch name {
-			case "profile", "role", "api-version", "workspace", "project", "base-url", "connection", "auth-mode", "credential-backend", "timeout", "request-timeout", "ca-file", "output", "scope", "id", "work-item", "identifier", "estimate", "type-id", "property-id", "view-id", "page-id", "template-id", "anchor", "dashboard-id", "widget-id", "rule-id", "webhook-id", "date-from", "date-to", "project-ids", "group-by", "bucket", "if-match", "blocking", "blocking-in", "blocked-by", "blocked-by-in", "relates-to", "relates-to-in", "parent-id", "parent-id-in", "workflow-id", "workflow-id-in", "cursor", "per-page", "max-pages", "cycle-view", "search", "workspace-search", "project-id", "limit", "if-unmodified-since", "body-file", "name", "description-html", "priority", "comment-html", "access", "external-source", "external-id", "parent", "title", "url", "color", "cycle", "cycles", "description", "epics", "file", "group", "intakes", "module", "modules", "output-file", "pages", "secret-output-file", "type", "views", "work-item-types":
-				if i+1 < len(args) {
-					i++
-				}
-			}
-			continue
-		}
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		if len(pos) == 0 && (arg == "schema" || arg == "help") {
-			continue
-		}
-		pos = append(pos, arg)
-	}
-	for _, d := range c.Commands {
-		if len(pos) >= len(d.Path) && slices.Equal(pos[:len(d.Path)], d.Path) && !localAllowed(strings.Join(d.Path, " ")) {
-			return true
-		}
-	}
-	return false
-}
-
 // Project the embedded descriptors before Cobra registration, not after
 // dispatch. Discovery and help therefore see the same capabilities as Run.
-func localCatalog(c spec.Catalog) (spec.Catalog, error) {
+func localBaseCatalog(c spec.Catalog) (spec.Catalog, error) {
 	result := c
 	result.Commands = nil
 	for _, d := range c.Commands {
@@ -145,7 +92,7 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 		if !ok && name == "project summary" {
 			if v2, hasV2 := d.Versions["v2"]; hasV2 {
 				v = v2
-				v.Route = strings.Replace(v.Route, "/api/v2/", "/api/v1/", 1)
+				v.Method, v.Route = "GET", "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/summary/"
 				ok = true
 			}
 		}
@@ -246,6 +193,17 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 			}
 			flags = append(flags, f)
 		}
+		if flagsGroup, ok := props["flags"].(map[string]any); ok {
+			if flagProps, ok := flagsGroup["properties"].(map[string]any); ok {
+				for key := range flagProps {
+					if !slices.ContainsFunc(flags, func(f spec.Flag) bool {
+						return f.Binding == "/flags/"+key
+					}) {
+						delete(flagProps, key)
+					}
+				}
+			}
+		}
 		if !d.Local {
 			if flagsGroup, ok := props["flags"].(map[string]any); ok {
 				if flagProps, ok := flagsGroup["properties"].(map[string]any); ok {
@@ -256,10 +214,6 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 						spec.Flag{Name: "role", Type: "string", Binding: "/flags/role", Description: "核对当前执行角色（owner/pm/product/tech/fe/be/qa/ops）"},
 					)
 					if localWriteCapable() && localWriteAllowed(name) {
-						flagProps["if-unmodified-since"] = map[string]any{"type": "string", "minLength": 1}
-						flags = append(flags,
-							spec.Flag{Name: "if-unmodified-since", Type: "string", Binding: "/flags/if-unmodified-since", Description: "乐观并发前置校验：期望目标当前 updated_at"},
-						)
 						if _, hasYes := flagProps["yes"]; !hasYes {
 							flagProps["yes"] = map[string]any{"type": "boolean"}
 							flags = append(flags,
@@ -267,25 +221,6 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 							)
 						}
 					}
-				}
-			}
-		}
-		if name == "work-item list" {
-			relationFlags := []string{"blocking", "blocking-in", "blocked-by", "blocked-by-in", "relates-to", "relates-to-in", "parent-id", "parent-id-in", "workflow-id", "workflow-id-in"}
-			if qGroup, ok := props["query"].(map[string]any); ok {
-				if qProps, ok := qGroup["properties"].(map[string]any); ok {
-					for _, rf := range relationFlags {
-						qk := strings.ReplaceAll(rf, "-", "_")
-						qProps[qk] = map[string]any{"type": "string", "minLength": 1}
-						flags = append(flags, spec.Flag{Name: rf, Type: "string", Binding: "/query/" + qk, Description: "关系过滤参数 " + qk})
-					}
-				}
-			}
-		}
-		if (name == "work-item create" || name == "work-item update") && localWriteCapable() {
-			if bGroup, ok := props["body"].(map[string]any); ok {
-				if bProps, ok := bGroup["properties"].(map[string]any); ok {
-					bProps["issue_property_values"] = map[string]any{"type": "object", "additionalProperties": true}
 				}
 			}
 		}
@@ -299,6 +234,7 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 		result.Commands = append(result.Commands, d)
 	}
 	result.Commands = append(result.Commands, localProfileCommands()...)
+	result.Commands = append(result.Commands, localSkillCommands()...)
 	result.Commands = append(result.Commands, localCustomCommands()...)
 	return result, nil
 }
@@ -308,7 +244,7 @@ func localChineseSummary(name, fallback string) string {
 	case "version":
 		return "输出结构化版本与来源元数据"
 	case "commands":
-		return "列出本机只读模式允许的命令目录"
+		return "列出" + localModeLabel() + "允许的命令目录"
 	case "schema":
 		return "查看指定命令的离线输入输出结构"
 	case "user me":
@@ -549,7 +485,9 @@ func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target str
 		allowed = nil
 	case "work-item list":
 		path = p + "work-items/"
-		allowed = append(allowed, "blocking", "blocking__in", "blocked_by", "blocked_by__in", "relates_to", "relates_to__in", "parent_id", "parent_id__in", "workflow_id", "workflow_id__in")
+		for _, binding := range workItemQueries() {
+			allowed = append(allowed, binding.WireKey)
+		}
 	case "work-item create":
 		if method != "POST" || len(body) == 0 {
 			return denied
@@ -924,6 +862,9 @@ func localEcho(data []byte, key string) bool {
 // as commands. Validate each page before rendering or committing a spool.
 func checkLocalResponse(cmd *cobra.Command, response httpx.Response, query url.Values, project string) error {
 	invalid := &output.Error{Code: "invalid_response", Message: "Unexpected local v1 response or project", Command: commandName(cmd), Exit: 5, APIVersion: "v1", HTTPStatus: response.Status}
+	if op := currentOperation(cmd); op == nil || !slices.Contains(op.Statuses, response.Status) {
+		return invalid
+	}
 	if localEcho(response.Data, os.Getenv("PLANE_CLI_API_KEY")) {
 		return invalid
 	}
@@ -938,14 +879,8 @@ func checkLocalResponse(cmd *cobra.Command, response httpx.Response, query url.V
 		"module delete", "module archive", "module unarchive", "module remove-work-item",
 		"milestone delete", "intake delete", "sticky delete",
 		"attachment delete", "user-asset delete":
-		if response.Status != 204 {
-			return invalid
-		}
 		return nil
 	case "attachment confirm-upload", "user-asset confirm-upload", "workspace-asset confirm-upload":
-		if response.Status != 204 && response.Status != 200 {
-			return invalid
-		}
 		return nil
 	case "work-item create", "work-item-comment create", "work-item-link create",
 		"work-item update", "work-item-comment update", "work-item-link update",
@@ -961,23 +896,8 @@ func checkLocalResponse(cmd *cobra.Command, response httpx.Response, query url.V
 		"milestone create", "milestone update",
 		"intake create", "intake update",
 		"sticky create", "sticky update":
-		want := 200
-		if strings.HasSuffix(name, " create") {
-			want = 201
-		}
 		if name == "intake create" || name == "intake update" {
-			// Plane intake-issues returns 201/200; verify id without requiring top-level project match when nested under issue_detail.
-			if response.Status != want {
-				return invalid
-			}
 			return nil
-		}
-		if name == "state create" {
-			if response.Status != 200 && response.Status != 201 {
-				return invalid
-			}
-		} else if response.Status != want {
-			return invalid
 		}
 		var obj struct {
 			ID        string `json:"id"`
@@ -987,7 +907,15 @@ func checkLocalResponse(cmd *cobra.Command, response httpx.Response, query url.V
 		if json.Unmarshal(response.Data, &obj) != nil {
 			return invalid
 		}
-		if name != "module update" && !itemID.MatchString(obj.ID) {
+		if name == "module update" {
+			var fields map[string]json.RawMessage
+			id, _ := cmd.Flags().GetString("id")
+			if json.Unmarshal(response.Data, &fields) != nil || len(fields) == 0 ||
+				(fields["id"] != nil && (!itemID.MatchString(obj.ID) || obj.ID != id)) ||
+				(fields["project"] != nil && obj.Project != project) || (fields["project_id"] != nil && obj.ProjectID != project) {
+				return invalid
+			}
+		} else if !itemID.MatchString(obj.ID) {
 			return invalid
 		}
 		if name != "project create" && ((obj.Project != "" && obj.Project != project) || (obj.ProjectID != "" && obj.ProjectID != project)) {
@@ -995,9 +923,6 @@ func checkLocalResponse(cmd *cobra.Command, response httpx.Response, query url.V
 		}
 		return nil
 	case "attachment create-upload", "user-asset create-upload", "workspace-asset create-upload":
-		if response.Status != 201 && response.Status != 200 {
-			return invalid
-		}
 		var up struct {
 			AssetID string `json:"asset_id"`
 		}
@@ -1005,31 +930,9 @@ func checkLocalResponse(cmd *cobra.Command, response httpx.Response, query url.V
 			return invalid
 		}
 		return nil
-	case "work-item set-milestone":
-		if response.Status != 200 {
-			return invalid
-		}
-		var linkResp struct {
-			IssueID string `json:"issue_id"`
-		}
-		if json.Unmarshal(response.Data, &linkResp) != nil || !itemID.MatchString(linkResp.IssueID) {
-			return invalid
-		}
-		return nil
-	case "cycle transfer-work-items":
-		if response.Status != 200 {
-			return invalid
-		}
-		return nil
-	case "cycle add-work-items", "module add-work-items":
-		if response.Status != 200 && response.Status != 201 {
-			return invalid
-		}
+	case "cycle transfer-work-items", "cycle add-work-items", "module add-work-items":
 		return nil
 	case "work-item-relation create", "estimate point create":
-		if response.Status != 201 {
-			return invalid
-		}
 		var items []struct {
 			ID string `json:"id"`
 		}
@@ -1042,9 +945,6 @@ func checkLocalResponse(cmd *cobra.Command, response httpx.Response, query url.V
 			}
 		}
 		return nil
-	}
-	if response.Status != 200 {
-		return invalid
 	}
 	type row struct {
 		ID        string `json:"id"`

@@ -121,3 +121,42 @@ func TestProblemCodeTransportPreservesErrorPolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestSafeLocalProblemCodeBoundaries(t *testing.T) {
+	const prefix = `{"code":"workflow_transition_not_allowed","pad":"`
+	const suffix = `"}`
+	exactBody := prefix + strings.Repeat("a", (64<<10)-len(prefix)-len(suffix)) + suffix
+	if len(exactBody) != 65536 {
+		t.Fatalf("unexpected fixture size: %d", len(exactBody))
+	}
+	overBody := prefix + strings.Repeat("a", (64<<10)+1-len(prefix)-len(suffix)) + suffix
+	if len(overBody) != 65537 {
+		t.Fatalf("unexpected over fixture size: %d", len(overBody))
+	}
+
+	makeResp := func(body string, chunked bool) *http.Response {
+		cl := int64(len(body))
+		if chunked {
+			cl = -1
+		}
+		return &http.Response{
+			StatusCode:    http.StatusBadRequest,
+			Header:        http.Header{"Content-Type": []string{"application/json"}},
+			ContentLength: cl,
+			Body:          io.NopCloser(strings.NewReader(body)),
+		}
+	}
+
+	if got := safeLocalProblemCode(makeResp(exactBody, false), "work-item update"); got != "workflow_transition_not_allowed" {
+		t.Fatalf("65536-byte payload rejected: %q", got)
+	}
+	if got := safeLocalProblemCode(makeResp(overBody, false), "work-item update"); got != "" {
+		t.Fatalf("65537-byte payload accepted with ContentLength: %q", got)
+	}
+	if got := safeLocalProblemCode(makeResp(overBody, true), "epic update"); got != "" {
+		t.Fatalf("65537-byte streamed payload accepted: %q", got)
+	}
+	if got := safeLocalProblemCode(makeResp(exactBody, false), "cycle update"); got != "" {
+		t.Fatalf("non-allowlisted operation accepted: %q", got)
+	}
+}

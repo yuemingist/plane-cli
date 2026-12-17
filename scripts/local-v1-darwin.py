@@ -61,7 +61,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
 
 
 def smoke():
-    for args in (['version'], ['commands'], ['work-item', 'list', '--help']):
+    for args in (['version'], ['commands'], ['work-item', 'list', '--help'], ['skill', 'show']):
         result = launch(args)
         assert result.returncode == 0 and not result.stderr, result.stderr
         if args == ['version']:
@@ -73,6 +73,11 @@ def smoke():
             assert all(d['versions'] == ['v1'] and d['side_effect'] in ('read', 'none') for d in data)
             assert len(data) == len({tuple(d['path']) for d in data})
             assert len([d for d in data if d['side_effect'] == 'read']) == 106
+            assert len([d for d in data if d['side_effect'] == 'none']) == 12
+        elif args == ['skill', 'show']:
+            data = json.loads(result.stdout)['data']
+            assert data['metadata']['mode'] == 'local-v1-readonly'
+            assert '@COMMIT@' not in data['content'] and 'v2' not in data['content'].lower()
         else:
             assert b'API v1 only' in result.stdout and b'v2' not in result.stdout
         print('PASS offline:', *args, flush=True)

@@ -39,6 +39,32 @@ func safeProblemCode(response *http.Response) string {
 	return code
 }
 
+// v1 uses a different envelope. Decode the entire bounded JSON document (also
+// rejecting duplicate keys); never use the server's message or exception text.
+func safeLocalProblemCode(response *http.Response, operation string) string {
+	const limit = 64 << 10
+	if response.StatusCode != 400 || (operation != "work-item update" && operation != "epic update") || response.ContentLength > limit {
+		return ""
+	}
+	media, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if err != nil || media != "application/json" {
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil || len(raw) > limit {
+		return ""
+	}
+	value, err := spec.DecodeWithLimit(raw, limit)
+	if err != nil {
+		return ""
+	}
+	obj, _ := value.(map[string]any)
+	if obj["code"] == "workflow_transition_not_allowed" {
+		return "workflow_transition_not_allowed"
+	}
+	return ""
+}
+
 // P00 errors and type-mode guides define these exact code/category/status pairs.
 // Unknown codes stay private; do not infer diagnostic safety from their spelling.
 func problemStatus(code, category string) int {

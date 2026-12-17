@@ -16,7 +16,10 @@ import (
 const ProfileFileName = "profiles.json"
 
 // ErrUnsupportedProfileVersion indicates a daily profile targets a disallowed API version.
-var ErrUnsupportedProfileVersion = errors.New("本机只读模式仅支持 API v1，禁止切换到其他版本")
+var ErrUnsupportedProfileVersion = errors.New("本机模式仅支持 API v1，禁止切换到其他版本")
+
+var ErrProdApproval = errors.New("配置自建生产环境须显式传入 --allow-prod")
+var ErrProdTransport = errors.New("生产环境禁止向非本机明文 HTTP 地址发送 API Key")
 
 // ErrControlledModeDisabled indicates controlled-write was requested on a read-only build.
 var ErrControlledModeDisabled = errors.New("当前只读锁定产物仅支持 read-only 模式，禁止启用 controlled-write")
@@ -86,6 +89,7 @@ func ValidateProfileWithMode(p Profile, allowControlled bool) (Profile, error) {
 
 // ValidateProfileWithOptions validates daily profiles with explicit controlled-write and self-hosted prod opt-ins.
 func ValidateProfileWithOptions(p Profile, allowControlled, allowProd bool) (Profile, error) {
+	p.Environment = strings.TrimSpace(p.Environment)
 	if p.Environment == "" {
 		p.Environment = "dev"
 	}
@@ -94,7 +98,7 @@ func ValidateProfileWithOptions(p Profile, allowControlled, allowProd bool) (Pro
 		return p, errors.New("日常模式禁止配置云端环境")
 	case "prod", "production":
 		if !allowProd {
-			return p, errors.New("日常配置默认仅面向开发/隔离环境；配置自有生产环境须显式传入 --allow-prod")
+			return p, ErrProdApproval
 		}
 		p.Environment = strings.ToLower(p.Environment)
 		p.ProdApproved = true
@@ -125,7 +129,14 @@ func ValidateProfileWithOptions(p Profile, allowControlled, allowProd bool) (Pro
 	}
 	u, err := url.Parse(base)
 	if err != nil || isCloudHost(u.Hostname()) {
-		return p, errors.New("本机只读模式禁止连接云端 plane.so 实例")
+		return p, errors.New("本机模式禁止连接云端 plane.so 实例")
+	}
+	if p.ProdApproved && u.Scheme == "http" {
+		switch strings.ToLower(u.Hostname()) {
+		case "127.0.0.1", "localhost", "::1":
+		default:
+			return p, ErrProdTransport
+		}
 	}
 	p.BaseURL = base
 	if !localSlug.MatchString(p.Workspace) {
@@ -277,7 +288,7 @@ func ResolveDailyProfileWithMode(flags map[string]string, getenv func(string) st
 		return Resolved{}, Profile{}, "", err
 	}
 	if len(f.Profiles) == 0 {
-		return Resolved{}, Profile{}, "", errors.New("未找到日常只读配置；请先执行 plane-cli profile set 配置实例、工作区、项目与角色（禁用默认云端与假数据）")
+		return Resolved{}, Profile{}, "", errors.New("未找到日常配置；请先执行 plane-cli profile set 配置实例、工作区、项目与角色（禁用默认云端与假数据）")
 	}
 	profileName := f.DefaultProfile
 	if envP := getenv("PLANE_CLI_PROFILE"); envP != "" {

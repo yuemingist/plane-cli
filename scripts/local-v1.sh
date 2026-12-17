@@ -34,7 +34,11 @@ exec docker run --rm --pull=never --network none --cap-drop ALL --security-opt n
       if [ -n "$b_os" ] && [ -n "$b_arch" ]; then
         export GOOS="$b_os" GOARCH="$b_arch" CGO_ENABLED=0
       fi
-      go build -mod=readonly -ldflags "-X github.com/foae/plane-cli/v2/internal/cli.localOnly=$b_mode -X main.commit=$PLANE_CLI_COMMIT" -o "$b_out" ./cmd/plane-cli
+      b_tags=local_readonly
+      if [ "$b_mode" = rw ]; then
+        b_tags=local_controlled
+      fi
+      go build -mod=readonly -tags "$b_tags" -ldflags "-X github.com/foae/plane-cli/v2/internal/cli.localOnly=$b_mode -X main.commit=$PLANE_CLI_COMMIT" -o "$b_out" ./cmd/plane-cli
     }
     case "$1" in
       build) build_one "" "" 1 /out/plane-cli ;;
@@ -66,7 +70,7 @@ exec docker run --rm --pull=never --network none --cap-drop ALL --security-opt n
           done
         done ;;
       test) go test -mod=readonly -count=1 -timeout=20m ./... ;;
-      focused) go test -mod=readonly -count=1 -run "^TestLocalV1" -v ./internal/cli ;;
+      focused) go test -mod=readonly -count=1 -run "^(TestLocalV1|TestLocalPackagedSkill)" -v ./internal/cli ;;
       run) shift; export PLANE_CLI_TEST_LAUNCHER=1 PLANE_CLI_LOCAL_BASE_URL=http://127.0.0.1:8000 PLANE_CLI_LOCAL_WORKSPACE=demo PLANE_CLI_LOCAL_PROJECT=11111111-1111-4111-8111-111111111111; exec /out/plane-cli "$@" ;;
       *) echo "expected prepare/build/darwin(-arm64|-amd64)/linux-(arm64|amd64)/cross[-controlled]/test/focused/run/native/native-test" >&2; exit 2 ;;
     esac' sh "$@" </dev/null

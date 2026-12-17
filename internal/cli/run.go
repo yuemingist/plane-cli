@@ -42,16 +42,19 @@ func Run(ctx context.Context, args []string, streams Streams, build Build) int {
 }
 
 func run(ctx context.Context, args []string, streams Streams, build Build, catalog spec.Catalog, extra map[string]handler) int {
+	var plan *LocalPlan
 	if localMode() {
-		if !localVersionAllowed(args) {
-			return report(streams.Err, &output.Error{Code: "unsupported_version", Message: "Local read-only mode supports API v1 only", Command: "plane-cli", Exit: 7})
+		var err error
+		plan, err = newLocalPlan(catalog)
+		if err != nil {
+			return report(streams.Err, &output.Error{Code: "local_error", Message: "本机命令目录无效", Command: "plane-cli", Exit: 1})
 		}
-		if localUnsupported(catalog, args) {
-			return report(streams.Err, &output.Error{Code: "operation_unavailable", Message: "Operation disabled in local read-only mode; see commands", Command: "plane-cli", Exit: 7})
+		if e := plan.diagnose(args); e != nil {
+			return report(streams.Err, e)
 		}
 	}
 	out := &checkedWriter{Writer: streams.Out}
-	root, err := newRoot(catalog, build, out, extra) //nolint:contextcheck // Handlers inherit ctx through Cobra ExecuteContextC and cmd.Context().
+	root, err := newRoot(catalog, plan, build, out, extra) //nolint:contextcheck // Handlers inherit ctx through Cobra ExecuteContextC and cmd.Context().
 	if err != nil {
 		return report(streams.Err, &output.Error{Code: "local_error", Message: "Embedded command catalog is invalid", Command: "plane-cli", Exit: 1})
 	}
@@ -107,6 +110,9 @@ func run(ctx context.Context, args []string, streams Streams, build Build, catal
 }
 
 func report(w io.Writer, err *output.Error) int {
+	if localMode() {
+		localRecovery(err)
+	}
 	// A failed diagnostic stream cannot be repaired by writing another value.
 	if output.Failure(w, err) != nil {
 		return 1

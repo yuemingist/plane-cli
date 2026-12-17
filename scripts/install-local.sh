@@ -163,15 +163,16 @@ ensure_source_binary() {
     exit 1
   fi
   ver_json=$(inspect_binary_json "$SOURCE_BIN")
-  python3 - "$ver_json" "$TARGET_OS" "$TARGET_ARCH" <<'PY'
+  want_mode="local-v1-$TARGET_MODE"
+  python3 - "$ver_json" "$TARGET_OS" "$TARGET_ARCH" "$want_mode" <<'PY'
 import json, sys
-ver_raw, want_os, want_arch = sys.argv[1:4]
+ver_raw, want_os, want_arch, want_mode = sys.argv[1:5]
 try:
     d = json.loads(ver_raw)["data"]
 except Exception as e:
     raise SystemExit(f"源二进制 version 输出异常: {e}")
 assert d.get("origin") == "yuemingist/plane-cli", f"来源不匹配: {d}"
-assert d.get("mode") in ("local-v1-readonly", "local-v1-controlled"), f"模式不匹配: {d}"
+assert d.get("mode") == want_mode, f"模式不匹配（期望 {want_mode}）: {d}"
 assert d.get("os") == want_os and d.get("arch") == want_arch, f"架构不匹配（期望 {want_os}/{want_arch}）: {d}"
 PY
 }
@@ -267,6 +268,14 @@ PY
   atomic_install_file "$SOURCE_BIN" "$DEST"
   write_manifest "$DEST" "$new_sha" "$prev_json"
   printf '%s 成功: %s (sha256=%s)\n' "$action" "$DEST" "$new_sha"
+  if [ "$action" = "upgrade" ]; then
+    for host in "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.claude/skills"; do
+      if [ -f "$host/plane-cli/skill-metadata.json" ]; then
+        printf '提示: 检测到已安装 Skill (%s/plane-cli)，请按需运行: %s skill install --skills-dir "%s" --overwrite --yes\n' "$host" "$BIN_NAME" "$host"
+        break
+      fi
+    done
+  fi
   check_path_conflicts
 }
 

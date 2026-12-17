@@ -21,7 +21,7 @@ export RELEASE_BASE = $(BASE)
 export RELEASE_PREPARATION
 export ARTIFACT_DIR ?= dist/snapshot
 
-.PHONY: help tools toolchain fmt fmt-check vet test lint mod-check api-check docs-check generate check race security fuzz build cross change version-plan release-prepare version-check snapshot package-release artifact-check installation-check
+.PHONY: help tools toolchain fmt fmt-check vet test lint mod-check api-check docs-check skill-check generate check race security fuzz build cross change version-plan release-prepare version-check snapshot package-release artifact-check installation-check
 
 help: ## List recipes, prerequisites and side effects; no writes.
 	@printf '%s\n' 'Prerequisites: Go $(GO_VERSION), GNU make, POSIX shell; make tools additionally needs curl, tar, awk and SHA-256 tooling.' 'Run make tools explicitly before lint/check/security; checks never install tools.' ''
@@ -61,10 +61,13 @@ api-check: toolchain ## Reconcile offline catalog/schema/coverage for PACKET (de
 docs-check: toolchain ## Check local documentation links and catalog consistency offline; no writes.
 	go run ./internal/cmd/checkdocs
 
+skill-check: toolchain ## Verify embedded local v1 skill rendering, isolation and recipes; no writes.
+	go test -count=1 -run '^TestLocalPackagedSkill$$' ./internal/cli
+
 generate: toolchain ## Assemble catalog shards and regenerate embedded metadata offline; writes generated JSON.
 	go run ./internal/cmd/genspec
 
-check: fmt-check lint test mod-check api-check docs-check version-check ## Run the reviewed packet gate; no source writes; needs make tools.
+check: fmt-check lint test mod-check api-check docs-check skill-check version-check ## Run the reviewed packet gate; no source writes; needs make tools.
 
 race: toolchain ## Run race-enabled tests on ./...; needs C compiler and supported host; test temp/cache only.
 	# Full-catalog reconciliation under race exceeds Go's default 10-minute package timeout.
