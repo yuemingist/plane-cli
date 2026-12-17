@@ -23,10 +23,31 @@ func localWriteCapable() bool {
 
 func localWriteAllowed(name string) bool {
 	switch name {
+	// S2: Work-item core, comments, links, relations
 	case "work-item create", "work-item update",
 		"work-item-comment create", "work-item-comment update",
 		"work-item-link create", "work-item-link update", "work-item-link delete",
-		"work-item-relation create", "work-item-relation remove":
+		"work-item-relation create", "work-item-relation remove",
+		// S3.1: Project, members, invitations, states, labels, estimates
+		"project create", "project update",
+		"member project create", "member project update", "member project delete",
+		"invitation create", "invitation update", "invitation delete",
+		"state create", "state update",
+		"label create", "label update",
+		"estimate create", "estimate update",
+		"estimate point create", "estimate point update",
+		// S3.2: Cycle, module, milestone
+		"cycle create", "cycle update", "cycle archive", "cycle unarchive",
+		"cycle add-work-items", "cycle remove-work-item", "cycle transfer-work-items",
+		"module create", "module update", "module archive", "module unarchive",
+		"module add-work-items", "module remove-work-item",
+		"milestone create", "milestone update", "milestone delete", "work-item set-milestone",
+		// S3.3: Intake, sticky, attachments, assets
+		"intake create", "intake update", "intake delete",
+		"sticky create", "sticky update", "sticky delete",
+		"attachment create-upload", "attachment upload-file", "attachment confirm-upload", "attachment download", "attachment delete",
+		"user-asset create-upload", "user-asset confirm-upload", "user-asset delete",
+		"workspace-asset create-upload", "workspace-asset confirm-upload", "workspace-asset download":
 		return true
 	}
 	return false

@@ -24,12 +24,24 @@ type assetSession struct {
 
 func openAssetSession(cmd *cobra.Command) (assetSession, error) {
 	var s assetSession
-	r, err := effectiveSettings(cmd)
+	r, profile, isDaily, err := effectiveSettingsWithProfile(cmd)
 	if err != nil {
 		return s, err
 	}
+	mutation := cmd.Annotations["side_effect"] != "none" && cmd.Annotations["side_effect"] != "read"
+	if localMode() && mutation {
+		if err := checkControlledWriteProfile(cmd, profile, isDaily); err != nil {
+			return s, err
+		}
+	}
 	s.version = r.APIVersion
-	credential, status, err := auth.ResolveStored(cmd.Context(), r, os.Getenv, true)
+	var credential auth.Credential
+	var status auth.Status
+	if localMode() {
+		credential, status, err = auth.Resolve(r, os.Getenv)
+	} else {
+		credential, status, err = auth.ResolveStored(cmd.Context(), r, os.Getenv, true)
+	}
 	if err != nil {
 		return s, authError(cmd, err)
 	}
@@ -234,9 +246,17 @@ func uploadAttachmentFile(cmd *cobra.Command, _ []string, input map[string]any) 
 	if dry {
 		return output.Success(cmd.OutOrStdout(), commandName(cmd), map[string]any{"dry_run": true, "phase": "storage", "size": info.Size()})
 	}
-	settings, err := effectiveSettings(cmd)
+	settings, profile, isDaily, err := effectiveSettingsWithProfile(cmd)
 	if err != nil {
 		return err
+	}
+	if localMode() {
+		if err := checkControlledWriteProfile(cmd, profile, isDaily); err != nil {
+			return err
+		}
+		if yes, _ := cmd.Flags().GetBool("yes"); !yes {
+			return assetFailure(cmd, "confirmation_required", "This operation requires --yes", 2)
+		}
 	}
 	storage, err := httpx.New("http://storage.invalid", 0, settings.CAFile)
 	if err != nil {

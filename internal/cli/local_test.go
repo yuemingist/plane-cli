@@ -581,4 +581,68 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 			t.Fatalf("unexpected audit log contents: %s", auditText)
 		}
 	})
+
+	t.Run("controlled-write-s3-ops", func(t *testing.T) {
+		id3 := "33333333-3333-4333-8333-333333333333"
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/estimates/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","project":"%s","name":"S3"}`, id3, approved)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/estimate-points/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `[{"id":"%s","project":"%s","value":"5"}]`, id3, approved)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/milestones/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","project":"%s","name":"M1"}`, id3, approved)
+			case r.Method == "PUT" && strings.HasSuffix(r.URL.Path, "/milestone/"):
+				fmt.Fprintf(w, `{"issue_id":"%s","milestone_id":"%s"}`, item, id3)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/stickies/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","name":"S1"}`, id3)
+			case r.Method == "PATCH" && strings.HasSuffix(r.URL.Path, "/stickies/"+id3+"/"):
+				fmt.Fprintf(w, `{"id":"%s","name":"S2"}`, id3)
+			case r.Method == "DELETE" && strings.HasSuffix(r.URL.Path, "/stickies/"+id3+"/"):
+				w.WriteHeader(http.StatusNoContent)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/transfer-issues/"):
+				fmt.Fprint(w, `{"message":"Success"}`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(s.Close)
+
+		cfgDir := filepath.Join(t.TempDir(), "s3-cfg")
+		t.Setenv("PLANE_CLI_LOCAL", "rw")
+		t.Setenv("PLANE_CLI_CONFIG_DIR", cfgDir)
+		t.Setenv("PLANE_CLI_API_KEY", canary)
+		c := workItemCatalog(t)
+		localInvoke(t, c, []string{"profile", "set", "s3-pm", "--base-url", s.URL, "--workspace", "demo", "--project", approved, "--role", "pm", "--mode", "controlled-write", "--default"}, 0)
+
+		tmp := t.TempDir()
+		estFile := filepath.Join(tmp, "est.json")
+		ptFile := filepath.Join(tmp, "pt.json")
+		mileFile := filepath.Join(tmp, "mile.json")
+		msFile := filepath.Join(tmp, "ms.json")
+		trFile := filepath.Join(tmp, "tr.json")
+		_ = os.WriteFile(estFile, []byte(`{"name":"S3","type":"points"}`), 0o600)
+		_ = os.WriteFile(ptFile, []byte(`{"estimate_points":[{"key":0,"value":"5"}]}`), 0o600)
+		_ = os.WriteFile(mileFile, []byte(`{"title":"M1"}`), 0o600)
+		_ = os.WriteFile(msFile, []byte(`{"milestone_id":"`+id3+`"}`), 0o600)
+		_ = os.WriteFile(trFile, []byte(`{"new_cycle_id":"`+id3+`"}`), 0o600)
+
+		for _, args := range [][]string{
+			{"estimate", "create", "--body-file", estFile, "--yes"},
+			{"estimate", "point", "create", "--estimate", id3, "--body-file", ptFile, "--yes"},
+			{"milestone", "create", "--body-file", mileFile, "--yes"},
+			{"work-item", "set-milestone", "--work-item", item, "--body-file", msFile, "--yes"},
+			{"cycle", "transfer-work-items", "--id", id3, "--body-file", trFile, "--yes"},
+			{"sticky", "create", "--name", "S1", "--yes"},
+			{"sticky", "update", "--id", id3, "--name", "S2", "--yes"},
+			{"sticky", "delete", "--id", id3, "--yes"},
+		} {
+			localInvoke(t, c, args, 0)
+		}
+	})
 }

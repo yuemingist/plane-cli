@@ -223,6 +223,11 @@ func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]
 	for id, h := range extra {
 		handlers[id] = h
 	}
+	if localMode() {
+		for id, h := range localCustomHandlers() {
+			handlers[id] = h
+		}
+	}
 	for _, descriptor := range catalog.Commands {
 		d := descriptor
 		h, ok := handlers[d.Handler]
