@@ -30,15 +30,17 @@ exec docker run --rm --pull=never --network none --cap-drop ALL --security-opt n
   -w /src "$image" sh -ec '
     mkdir -m 700 /tmp/home
     case "$1" in
-      build|darwin)
+      build|darwin|build-controlled|darwin-controlled)
         target=/out/plane-cli
-        if [ "$1" = darwin ]; then
-          export GOOS=darwin GOARCH=arm64 CGO_ENABLED=0
-          target=/out/plane-cli-darwin-arm64
-        fi
-        go build -mod=readonly -ldflags "-X github.com/foae/plane-cli/v2/internal/cli.localOnly=1 -X main.commit=$PLANE_CLI_COMMIT" -o "$target" ./cmd/plane-cli ;;
+        flag_mode=1
+        case "$1" in
+          darwin) export GOOS=darwin GOARCH=arm64 CGO_ENABLED=0; target=/out/plane-cli-darwin-arm64 ;;
+          build-controlled) flag_mode=rw; target=/out/plane-cli-controlled ;;
+          darwin-controlled) export GOOS=darwin GOARCH=arm64 CGO_ENABLED=0; flag_mode=rw; target=/out/plane-cli-controlled-darwin-arm64 ;;
+        esac
+        go build -mod=readonly -ldflags "-X github.com/foae/plane-cli/v2/internal/cli.localOnly=$flag_mode -X main.commit=$PLANE_CLI_COMMIT" -o "$target" ./cmd/plane-cli ;;
       test) go test -mod=readonly -count=1 -timeout=20m ./... ;;
       focused) go test -mod=readonly -count=1 -run "^TestLocalV1" -v ./internal/cli ;;
       run) shift; export PLANE_CLI_TEST_LAUNCHER=1 PLANE_CLI_LOCAL_BASE_URL=http://127.0.0.1:8000 PLANE_CLI_LOCAL_WORKSPACE=demo PLANE_CLI_LOCAL_PROJECT=11111111-1111-4111-8111-111111111111; exec /out/plane-cli "$@" ;;
-      *) echo "expected prepare/build/darwin/test/focused/run/native/native-test" >&2; exit 2 ;;
+      *) echo "expected prepare/build/darwin/build-controlled/darwin-controlled/test/focused/run/native/native-test" >&2; exit 2 ;;
     esac' sh "$@" </dev/null

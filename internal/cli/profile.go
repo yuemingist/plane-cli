@@ -53,10 +53,13 @@ func profileHandlers(out io.Writer) map[string]handler {
 					"api_key_present": os.Getenv("PLANE_CLI_API_KEY") != "",
 				})
 			}
-			r, p, name, err := config.ResolveDailyProfile(flags, os.Getenv)
+			r, p, name, err := config.ResolveDailyProfileWithMode(flags, os.Getenv, localWriteCapable())
 			if err != nil {
 				if errors.Is(err, config.ErrUnsupportedProfileVersion) {
 					return &output.Error{Code: "unsupported_version", Message: err.Error(), Command: commandName(cmd), Exit: 7}
+				}
+				if errors.Is(err, config.ErrControlledModeDisabled) {
+					return &output.Error{Code: "operation_unavailable", Message: err.Error(), Command: commandName(cmd), Exit: 7}
 				}
 				return settingsError(cmd, err)
 			}
@@ -84,19 +87,23 @@ func profileHandlers(out io.Writer) map[string]handler {
 			project, _ := cmd.Flags().GetString("project")
 			role, _ := cmd.Flags().GetString("role")
 			env, _ := cmd.Flags().GetString("environment")
+			mode, _ := cmd.Flags().GetString("mode")
 			makeDefault, _ := cmd.Flags().GetBool("default")
-			p, err := config.ValidateProfile(config.Profile{
+			p, err := config.ValidateProfileWithMode(config.Profile{
 				Environment: env,
 				BaseURL:     baseURL,
 				APIVersion:  "v1",
 				Workspace:   workspace,
 				Project:     project,
 				Role:        role,
-				Mode:        "read-only",
-			})
+				Mode:        mode,
+			}, localWriteCapable())
 			if err != nil {
 				if errors.Is(err, config.ErrUnsupportedProfileVersion) {
 					return &output.Error{Code: "unsupported_version", Message: err.Error(), Command: commandName(cmd), Exit: 7}
+				}
+				if errors.Is(err, config.ErrControlledModeDisabled) {
+					return &output.Error{Code: "operation_unavailable", Message: err.Error(), Command: commandName(cmd), Exit: 7}
 				}
 				return settingsError(cmd, err)
 			}
@@ -215,9 +222,10 @@ func localProfileCommands() []spec.Command {
 						{Name: "project", Type: "string", Required: true, Binding: "/flags/project", Description: "项目小写 UUID"},
 						{Name: "role", Type: "string", Required: true, Binding: "/flags/role", Description: "绑定角色（owner/pm/product/tech/fe/be/qa/ops）"},
 						{Name: "environment", Type: "string", Binding: "/flags/environment", Description: "环境标识（默认 dev，禁 cloud/prod）"},
+						{Name: "mode", Type: "string", Binding: "/flags/mode", Description: "权限模式（默认 read-only；controlled-write 仅限受控写产物）"},
 						{Name: "default", Type: "boolean", Binding: "/flags/default", Description: "设为默认日常 profile"},
 					},
-					Schema: json.RawMessage(`{"type":"object","properties":{"arguments":{"type":"array","items":{"type":"string","minLength":1},"minItems":1,"maxItems":1},"flags":{"type":"object","properties":{"api-version":{"type":"string","const":"v1"},"base-url":{"type":"string","minLength":1},"workspace":{"type":"string","minLength":1},"project":{"type":"string","minLength":36},"role":{"type":"string","enum":["owner","pm","product","tech","fe","be","qa","ops"]},"environment":{"type":"string","minLength":1},"default":{"type":"boolean"}},"required":["base-url","workspace","project","role"],"additionalProperties":false}},"required":["arguments","flags"],"additionalProperties":false}`),
+					Schema: json.RawMessage(`{"type":"object","properties":{"arguments":{"type":"array","items":{"type":"string","minLength":1},"minItems":1,"maxItems":1},"flags":{"type":"object","properties":{"api-version":{"type":"string","const":"v1"},"base-url":{"type":"string","minLength":1},"workspace":{"type":"string","minLength":1},"project":{"type":"string","minLength":36},"role":{"type":"string","enum":["owner","pm","product","tech","fe","be","qa","ops"]},"environment":{"type":"string","minLength":1},"mode":{"type":"string","enum":["read-only","controlled-write"]},"default":{"type":"boolean"}},"required":["base-url","workspace","project","role"],"additionalProperties":false}},"required":["arguments","flags"],"additionalProperties":false}`),
 				},
 			},
 		},

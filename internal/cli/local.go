@@ -21,14 +21,22 @@ import (
 // override can switch that artifact back to the general-purpose command tree.
 var localOnly string
 
-func localMode() bool { return localOnly == "1" || os.Getenv("PLANE_CLI_LOCAL") != "" }
+func localMode() bool {
+	return localOnly == "1" || localOnly == "rw" || os.Getenv("PLANE_CLI_LOCAL") != ""
+}
 
 // LocalBuildMetadata distinguishes locked/local builds from upstream binaries in version output.
 func LocalBuildMetadata() (string, string) {
 	if localOnly == "1" {
 		return "local-v1-readonly", "yuemingist/plane-cli"
 	}
-	if os.Getenv("PLANE_CLI_LOCAL") != "" {
+	if localOnly == "rw" {
+		return "local-v1-controlled", "yuemingist/plane-cli"
+	}
+	if v := os.Getenv("PLANE_CLI_LOCAL"); v != "" {
+		if v == "rw" {
+			return "env-local-v1-controlled", "yuemingist/plane-cli"
+		}
 		return "env-local-v1-readonly", "yuemingist/plane-cli"
 	}
 	return "", ""
@@ -67,7 +75,7 @@ func localAllowed(name string) bool {
 		"cycle list", "module list":
 		return true
 	}
-	return false
+	return localWriteCapable() && localWriteAllowed(name)
 }
 
 // Give a specific diagnostic for known disabled operations. The actual
@@ -86,7 +94,7 @@ func localUnsupported(c spec.Catalog, args []string) bool {
 				continue
 			}
 			switch name {
-			case "profile", "role", "api-version", "workspace", "project", "base-url", "connection", "auth-mode", "credential-backend", "timeout", "request-timeout", "ca-file", "output", "scope", "id", "work-item", "identifier", "estimate", "cursor", "per-page", "max-pages", "cycle-view", "search", "workspace-search", "project-id", "limit":
+			case "profile", "role", "api-version", "workspace", "project", "base-url", "connection", "auth-mode", "credential-backend", "timeout", "request-timeout", "ca-file", "output", "scope", "id", "work-item", "identifier", "estimate", "cursor", "per-page", "max-pages", "cycle-view", "search", "workspace-search", "project-id", "limit", "if-unmodified-since", "body-file", "name", "description-html", "priority", "comment-html", "access", "external-source", "external-id", "parent", "title", "url":
 				if i+1 < len(args) {
 					i++
 				}
@@ -132,7 +140,7 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 				ok = true
 			}
 		}
-		if !ok || (!d.Local && (v.Method != "GET" || d.SideEffect != "read")) {
+		if !ok || (!d.Local && (v.Method != "GET" || d.SideEffect != "read") && !(localWriteCapable() && localWriteAllowed(name))) {
 			continue
 		}
 		var schema map[string]any
@@ -191,7 +199,7 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 			case "cycle-view":
 				f.Description = "周期视图筛选（仅支持 current，不分页）"
 				field["const"] = "current"
-			case "search", "workspace-search", "project-id", "limit":
+			case "workspace-search", "project-id", "limit":
 				f.Required = true
 				group["required"] = []string{"search", "workspace_search", "project_id", "limit"}
 				switch f.Name {
@@ -201,11 +209,26 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 				case "limit":
 					f.Description = "检索条数上限（1..100）"
 					field["minimum"], field["maximum"] = 1, 100
-				case "search":
-					f.Description = "非空检索关键词（匹配标题/编号/项目标识）"
-					field["minLength"] = 1
 				case "project-id":
 					f.Description = "批准的项目 UUID（须与当前配置一致）"
+				}
+			case "search":
+				if name == "work-item search" {
+					f.Required = true
+					group["required"] = []string{"search", "workspace_search", "project_id", "limit"}
+					f.Description = "非空检索关键词（匹配标题/编号/项目标识）"
+					field["minLength"] = 1
+				} else {
+					delete(properties, binding[2])
+					continue
+				}
+			case "yes", "body-file", "name", "description-html", "priority", "comment-html", "access", "external-source", "external-id", "parent", "title", "url":
+				if !(localWriteCapable() && localWriteAllowed(name)) {
+					delete(properties, binding[2])
+					continue
+				}
+				if f.Name == "yes" {
+					f.Description = "显式确认执行受控写操作（未带 --dry-run 时必填）"
 				}
 			default:
 				delete(properties, binding[2])
@@ -219,9 +242,21 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 					flagProps["profile"] = map[string]any{"type": "string", "minLength": 1}
 					flagProps["role"] = map[string]any{"type": "string", "enum": []string{"owner", "pm", "product", "tech", "fe", "be", "qa", "ops"}}
 					flags = append(flags,
-						spec.Flag{Name: "profile", Type: "string", Binding: "/flags/profile", Description: "指定日常只读 profile 名称"},
+						spec.Flag{Name: "profile", Type: "string", Binding: "/flags/profile", Description: "指定日常配置 profile 名称"},
 						spec.Flag{Name: "role", Type: "string", Binding: "/flags/role", Description: "核对当前执行角色（owner/pm/product/tech/fe/be/qa/ops）"},
 					)
+					if localWriteCapable() && localWriteAllowed(name) {
+						flagProps["if-unmodified-since"] = map[string]any{"type": "string", "minLength": 1}
+						flags = append(flags,
+							spec.Flag{Name: "if-unmodified-since", Type: "string", Binding: "/flags/if-unmodified-since", Description: "乐观并发前置校验：期望目标当前 updated_at"},
+						)
+						if _, hasYes := flagProps["yes"]; !hasYes {
+							flagProps["yes"] = map[string]any{"type": "boolean"}
+							flags = append(flags,
+								spec.Flag{Name: "yes", Type: "boolean", Binding: "/flags/yes", Description: "显式确认执行受控写操作（未带 --dry-run 时必填）"},
+							)
+						}
+					}
 				}
 			}
 		}
@@ -296,6 +331,24 @@ func localChineseSummary(name, fallback string) string {
 		return "列出批准项目的周期列表（current 仅返回数组）"
 	case "module list":
 		return "列出批准项目的模块列表"
+	case "work-item create":
+		return "【受控写】在批准项目创建工作项（需 --yes 或 --dry-run）"
+	case "work-item update":
+		return "【受控写】更新批准项目指定工作项（支持 --if-unmodified-since）"
+	case "work-item-comment create":
+		return "【受控写】在批准项目指定工作项发表评论（需 --yes 或 --dry-run）"
+	case "work-item-comment update":
+		return "【受控写】更新批准项目指定工作项评论（支持 --if-unmodified-since）"
+	case "work-item-link create":
+		return "【受控写】为批准项目指定工作项添加外部链接"
+	case "work-item-link update":
+		return "【受控写】更新批准项目指定工作项的外部链接"
+	case "work-item-link delete":
+		return "【受控写】删除批准项目指定工作项的外部链接"
+	case "work-item-relation create":
+		return "【受控写】为批准项目指定工作项建立关联关系"
+	case "work-item-relation remove":
+		return "【受控写】解除批准项目指定工作项的关联关系"
 	default:
 		return fallback
 	}
@@ -307,10 +360,19 @@ var (
 )
 
 func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target string, body []byte) error {
-	denied := usageError(cmd, "请求超出批准的本机只读 v1 范围，已拦截且未发送网络请求")
+	denied := usageError(cmd, "请求超出批准的本机 v1 安全范围，已拦截且未发送网络请求")
 	u, err := url.Parse(target)
 	baseU, baseErr := url.Parse(r.BaseURL)
-	if err != nil || baseErr != nil || method != "GET" || len(body) != 0 || u.Scheme != baseU.Scheme || u.Host != baseU.Host || u.User != nil || u.Fragment != "" {
+	if err != nil || baseErr != nil || u.Scheme != baseU.Scheme || u.Host != baseU.Host || u.User != nil || u.Fragment != "" {
+		return denied
+	}
+	name := commandName(cmd)
+	isWrite := method != "GET"
+	if isWrite {
+		if !localWriteCapable() || !localWriteAllowed(name) {
+			return denied
+		}
+	} else if len(body) != 0 {
 		return denied
 	}
 	basePrefix := strings.TrimRight(baseU.EscapedPath(), "/")
@@ -323,7 +385,7 @@ func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target str
 	if all != cmd.Flags().Changed("max-pages") {
 		return usageError(cmd, "Use --all together with --max-pages 1..10")
 	}
-	switch commandName(cmd) {
+	switch name {
 	case "user me":
 		path = "/api/v1/users/me/"
 		allowed = nil
@@ -335,7 +397,7 @@ func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target str
 			return denied
 		}
 		path = p
-		if commandName(cmd) == "project summary" {
+		if name == "project summary" {
 			path += "summary/"
 		}
 		allowed = nil
@@ -357,7 +419,7 @@ func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target str
 			return denied
 		}
 		path = p + "states/"
-		if commandName(cmd) == "state get" {
+		if name == "state get" {
 			id, _ := cmd.Flags().GetString("id")
 			if !itemID.MatchString(id) {
 				return denied
@@ -367,7 +429,7 @@ func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target str
 		}
 	case "label list", "label get":
 		path = p + "labels/"
-		if commandName(cmd) == "label get" {
+		if name == "label get" {
 			id, _ := cmd.Flags().GetString("id")
 			if !itemID.MatchString(id) {
 				return denied
@@ -387,6 +449,19 @@ func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target str
 		allowed = nil
 	case "work-item list":
 		path = p + "work-items/"
+	case "work-item create":
+		if method != "POST" || len(body) == 0 {
+			return denied
+		}
+		path = p + "work-items/"
+		allowed = nil
+	case "work-item update":
+		id, _ := cmd.Flags().GetString("id")
+		if method != "PATCH" || !itemID.MatchString(id) || len(body) == 0 {
+			return denied
+		}
+		path = p + "work-items/" + id + "/"
+		allowed = nil
 	case "work-item get-by-identifier":
 		ident, _ := cmd.Flags().GetString("identifier")
 		if !identRE.MatchString(ident) {
@@ -402,14 +477,15 @@ func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target str
 		path = p + "work-items/" + id + "/"
 		allowed = nil
 	case "work-item-comment list", "work-item-comment get",
+		"work-item-comment create", "work-item-comment update",
 		"work-item-activity list", "work-item-activity get",
 		"work-item-link list", "work-item-link get",
-		"work-item-relation list":
+		"work-item-link create", "work-item-link update", "work-item-link delete",
+		"work-item-relation list", "work-item-relation create", "work-item-relation remove":
 		wi, _ := cmd.Flags().GetString("work-item")
 		if !itemID.MatchString(wi) {
 			return denied
 		}
-		name := commandName(cmd)
 		var sub string
 		switch {
 		case strings.HasPrefix(name, "work-item-comment"):
@@ -418,14 +494,37 @@ func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target str
 			sub = "activities/"
 		case strings.HasPrefix(name, "work-item-link"):
 			sub = "links/"
-		case name == "work-item-relation list":
+		case strings.HasPrefix(name, "work-item-relation"):
 			sub = "relations/"
+			if name == "work-item-relation remove" {
+				sub = "relations/remove/"
+			}
 			allowed = nil
 		}
 		path = p + "work-items/" + wi + "/" + sub
-		if strings.HasSuffix(name, " get") {
+		switch {
+		case strings.HasSuffix(name, " get"):
 			id, _ := cmd.Flags().GetString("id")
 			if !itemID.MatchString(id) {
+				return denied
+			}
+			path += id + "/"
+			allowed = nil
+		case strings.HasSuffix(name, " create"), name == "work-item-relation remove":
+			if method != "POST" || len(body) == 0 {
+				return denied
+			}
+			allowed = nil
+		case strings.HasSuffix(name, " update"):
+			id, _ := cmd.Flags().GetString("id")
+			if method != "PATCH" || !itemID.MatchString(id) || len(body) == 0 {
+				return denied
+			}
+			path += id + "/"
+			allowed = nil
+		case strings.HasSuffix(name, " delete"):
+			id, _ := cmd.Flags().GetString("id")
+			if method != "DELETE" || !itemID.MatchString(id) || len(body) != 0 {
 				return denied
 			}
 			path += id + "/"
@@ -490,7 +589,52 @@ func localEcho(data []byte, key string) bool {
 // as commands. Validate each page before rendering or committing a spool.
 func checkLocalResponse(cmd *cobra.Command, response httpx.Response, query url.Values, project string) error {
 	invalid := &output.Error{Code: "invalid_response", Message: "Unexpected local v1 response or project", Command: commandName(cmd), Exit: 5, APIVersion: "v1", HTTPStatus: response.Status}
-	if response.Status != 200 || localEcho(response.Data, os.Getenv("PLANE_CLI_API_KEY")) {
+	if localEcho(response.Data, os.Getenv("PLANE_CLI_API_KEY")) {
+		return invalid
+	}
+	name := commandName(cmd)
+	switch name {
+	case "work-item-link delete", "work-item-relation remove":
+		if response.Status != 204 {
+			return invalid
+		}
+		return nil
+	case "work-item create", "work-item-comment create", "work-item-link create",
+		"work-item update", "work-item-comment update", "work-item-link update":
+		want := 200
+		if strings.HasSuffix(name, " create") {
+			want = 201
+		}
+		if response.Status != want {
+			return invalid
+		}
+		var obj struct {
+			ID        string `json:"id"`
+			Project   string `json:"project"`
+			ProjectID string `json:"project_id"`
+		}
+		if json.Unmarshal(response.Data, &obj) != nil || !itemID.MatchString(obj.ID) || (obj.Project != "" && obj.Project != project) || (obj.ProjectID != "" && obj.ProjectID != project) {
+			return invalid
+		}
+		return nil
+	case "work-item-relation create":
+		if response.Status != 201 {
+			return invalid
+		}
+		var items []struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(response.Data, &items) != nil || items == nil {
+			return invalid
+		}
+		for _, it := range items {
+			if !itemID.MatchString(it.ID) {
+				return invalid
+			}
+		}
+		return nil
+	}
+	if response.Status != 200 {
 		return invalid
 	}
 	type row struct {
