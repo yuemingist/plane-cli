@@ -645,4 +645,124 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 			localInvoke(t, c, args, 0)
 		}
 	})
+
+	t.Run("controlled-write-s4-ops", func(t *testing.T) {
+		id3 := "33333333-3333-4333-8333-333333333333"
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/work-items/"):
+				if r.URL.Query().Get("blocked_by") != item {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				fmt.Fprintf(w, `{"results":[{"id":"%s","project":"%s","sequence_id":1}],"next_page_results":false,"next_cursor":"1:1:0"}`, item, approved)
+			case r.Method == "GET" && (strings.HasSuffix(r.URL.Path, "/work-item-types/") ||
+				strings.HasSuffix(r.URL.Path, "/workflows/") ||
+				strings.HasSuffix(r.URL.Path, "/issue-properties/") ||
+				strings.HasSuffix(r.URL.Path, "/properties/") ||
+				strings.HasSuffix(r.URL.Path, "/issue-property-values/")):
+				fmt.Fprint(w, `[]`)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/work-item-types/enable/"):
+				fmt.Fprint(w, `{"enabled":true}`)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/work-item-types/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","project":"%s","name":"Bug"}`, id3, approved)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/mark-default/"):
+				fmt.Fprintf(w, `{"id":"%s","is_default":true}`, id3)
+			case r.Method == "PUT" && strings.HasSuffix(r.URL.Path, "/states/"):
+				fmt.Fprint(w, `{"state_ids":[]}`)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/epics/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","project":"%s","name":"Epic1"}`, id3, approved)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/epics/"+item+"/issues/"):
+				fmt.Fprint(w, `{"sub_issues":[]}`)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/workflows/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","project":"%s","is_active":true}`, id3, approved)
+			case r.Method == "PUT" && strings.HasSuffix(r.URL.Path, "/transitions/"):
+				fmt.Fprint(w, `[]`)
+			case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/change-history/"):
+				fmt.Fprint(w, `{"results":[],"next_page_results":false,"next_cursor":"1:1:0"}`)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/issue-properties/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","project":"%s","name":"Env"}`, id3, approved)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/work-item-types/"+id3+"/properties/"):
+				fmt.Fprint(w, `[]`)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/issue-property-values/"):
+				fmt.Fprint(w, `[]`)
+			case r.Method == "POST" && (strings.HasSuffix(r.URL.Path, "/bulk-copy/") ||
+				strings.HasSuffix(r.URL.Path, "/bulk-transfer/") ||
+				strings.HasSuffix(r.URL.Path, "/bulk-edit/") ||
+				strings.HasSuffix(r.URL.Path, "/vote/")):
+				fmt.Fprint(w, `{"ok":true}`)
+			case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/branch-name/"):
+				fmt.Fprintf(w, `{"id":"%s","project_id":"%s","branch_name":"clia-1"}`, item, approved)
+			case r.Method == "GET" && (strings.HasSuffix(r.URL.Path, "/overview/") || strings.HasSuffix(r.URL.Path, "/sla/")):
+				fmt.Fprint(w, `{"ok":true}`)
+			case r.Method == "PUT" && strings.HasSuffix(r.URL.Path, "/sla/"):
+				fmt.Fprint(w, `{"enabled":true}`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(s.Close)
+
+		cfgDir := filepath.Join(t.TempDir(), "s4-cfg")
+		t.Setenv("PLANE_CLI_LOCAL", "rw")
+		t.Setenv("PLANE_CLI_CONFIG_DIR", cfgDir)
+		t.Setenv("PLANE_CLI_API_KEY", canary)
+		c := workItemCatalog(t)
+		localInvoke(t, c, []string{"profile", "set", "s4-pm", "--base-url", s.URL, "--workspace", "demo", "--project", approved, "--role", "pm", "--mode", "controlled-write", "--default"}, 0)
+
+		tmp := t.TempDir()
+		emptyObj := filepath.Join(tmp, "empty.json")
+		typeFile := filepath.Join(tmp, "type.json")
+		statesFile := filepath.Join(tmp, "states.json")
+		epicSubFile := filepath.Join(tmp, "epicsub.json")
+		trFile := filepath.Join(tmp, "tr.json")
+		propFile := filepath.Join(tmp, "prop.json")
+		bindFile := filepath.Join(tmp, "bind.json")
+		valsFile := filepath.Join(tmp, "vals.json")
+		bulkFile := filepath.Join(tmp, "bulk.json")
+		voteFile := filepath.Join(tmp, "vote.json")
+		slaFile := filepath.Join(tmp, "sla.json")
+		_ = os.WriteFile(emptyObj, []byte(`{}`), 0o600)
+		_ = os.WriteFile(typeFile, []byte(`{"name":"Bug","is_active":true}`), 0o600)
+		_ = os.WriteFile(statesFile, []byte(`{"state_ids":[]}`), 0o600)
+		_ = os.WriteFile(epicSubFile, []byte(`{"sub_issue_ids":["`+id3+`"]}`), 0o600)
+		_ = os.WriteFile(trFile, []byte(`{"transitions":[]}`), 0o600)
+		_ = os.WriteFile(propFile, []byte(`{"name":"Env","property_type":"text"}`), 0o600)
+		_ = os.WriteFile(bindFile, []byte(`{"property_ids":["`+id3+`"]}`), 0o600)
+		_ = os.WriteFile(valsFile, []byte(`{"values":{"`+id3+`":"prod"}}`), 0o600)
+		_ = os.WriteFile(bulkFile, []byte(`{"issue_ids":["`+item+`"],"fields":{"priority":"high"}}`), 0o600)
+		_ = os.WriteFile(voteFile, []byte(`{"vote":1}`), 0o600)
+		_ = os.WriteFile(slaFile, []byte(`{"enabled":true,"targets":{}}`), 0o600)
+
+		for _, args := range [][]string{
+			{"work-item-type", "enable", "--yes"},
+			{"work-item-type", "list"},
+			{"work-item-type", "create", "--body-file", typeFile, "--yes"},
+			{"work-item-type", "mark-default", "--id", id3, "--yes"},
+			{"work-item-type", "set-states", "--id", id3, "--body-file", statesFile, "--yes"},
+			{"epic", "create", "--name", "Epic1", "--yes"},
+			{"epic", "set-work-items", "--work-item", item, "--body-file", epicSubFile, "--yes"},
+			{"workflow", "enable", "--yes"},
+			{"workflow", "set-transitions", "--id", id3, "--body-file", trFile, "--yes"},
+			{"workflow", "list-change-history", "--id", id3},
+			{"issue-property", "create", "--body-file", propFile, "--yes"},
+			{"issue-property", "bind", "--type-id", id3, "--body-file", bindFile, "--yes"},
+			{"work-item", "set-property-values", "--work-item", item, "--body-file", valsFile, "--yes"},
+			{"work-item", "list", "--scope", "project", "--blocked-by", item},
+			{"work-item", "bulk-edit", "--body-file", bulkFile, "--yes"},
+			{"work-item", "bulk-copy", "--body-file", bulkFile, "--yes"},
+			{"work-item", "vote", "--work-item", item, "--body-file", voteFile, "--yes"},
+			{"work-item", "branch-name", "--work-item", item},
+			{"project", "overview"},
+			{"project", "set-sla", "--body-file", slaFile, "--yes"},
+			{"work-item", "get-sla", "--work-item", item},
+		} {
+			localInvoke(t, c, args, 0)
+		}
+	})
 }

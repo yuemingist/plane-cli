@@ -50,7 +50,7 @@ func localWriteAllowed(name string) bool {
 		"workspace-asset create-upload", "workspace-asset confirm-upload", "workspace-asset download":
 		return true
 	}
-	return false
+	return localCustomWriteAllowed(name)
 }
 
 func checkControlledWriteProfile(cmd *cobra.Command, profile config.Profile, isDaily bool) error {

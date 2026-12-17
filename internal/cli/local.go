@@ -81,7 +81,7 @@ func localAllowed(name string) bool {
 		"sticky list", "sticky get":
 		return true
 	}
-	return localWriteCapable() && localWriteAllowed(name)
+	return localCustomReadAllowed(name) || (localWriteCapable() && localWriteAllowed(name))
 }
 
 // Give a specific diagnostic for known disabled operations. The actual
@@ -100,7 +100,7 @@ func localUnsupported(c spec.Catalog, args []string) bool {
 				continue
 			}
 			switch name {
-			case "profile", "role", "api-version", "workspace", "project", "base-url", "connection", "auth-mode", "credential-backend", "timeout", "request-timeout", "ca-file", "output", "scope", "id", "work-item", "identifier", "estimate", "cursor", "per-page", "max-pages", "cycle-view", "search", "workspace-search", "project-id", "limit", "if-unmodified-since", "body-file", "name", "description-html", "priority", "comment-html", "access", "external-source", "external-id", "parent", "title", "url", "color", "cycle", "cycles", "description", "epics", "file", "group", "intakes", "module", "modules", "output-file", "pages", "secret-output-file", "template-id", "type", "views", "work-item-types":
+			case "profile", "role", "api-version", "workspace", "project", "base-url", "connection", "auth-mode", "credential-backend", "timeout", "request-timeout", "ca-file", "output", "scope", "id", "work-item", "identifier", "estimate", "type-id", "property-id", "blocking", "blocking-in", "blocked-by", "blocked-by-in", "relates-to", "relates-to-in", "parent-id", "parent-id-in", "workflow-id", "workflow-id-in", "cursor", "per-page", "max-pages", "cycle-view", "search", "workspace-search", "project-id", "limit", "if-unmodified-since", "body-file", "name", "description-html", "priority", "comment-html", "access", "external-source", "external-id", "parent", "title", "url", "color", "cycle", "cycles", "description", "epics", "file", "group", "intakes", "module", "modules", "output-file", "pages", "secret-output-file", "template-id", "type", "views", "work-item-types":
 				if i+1 < len(args) {
 					i++
 				}
@@ -267,6 +267,25 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 				}
 			}
 		}
+		if name == "work-item list" {
+			relationFlags := []string{"blocking", "blocking-in", "blocked-by", "blocked-by-in", "relates-to", "relates-to-in", "parent-id", "parent-id-in", "workflow-id", "workflow-id-in"}
+			if qGroup, ok := props["query"].(map[string]any); ok {
+				if qProps, ok := qGroup["properties"].(map[string]any); ok {
+					for _, rf := range relationFlags {
+						qk := strings.ReplaceAll(rf, "-", "_")
+						qProps[qk] = map[string]any{"type": "string", "minLength": 1}
+						flags = append(flags, spec.Flag{Name: rf, Type: "string", Binding: "/query/" + qk, Description: "关系过滤参数 " + qk})
+					}
+				}
+			}
+		}
+		if (name == "work-item create" || name == "work-item update") && localWriteCapable() {
+			if bGroup, ok := props["body"].(map[string]any); ok {
+				if bProps, ok := bGroup["properties"].(map[string]any); ok {
+					bProps["issue_property_values"] = map[string]any{"type": "object", "additionalProperties": true}
+				}
+			}
+		}
 		raw, err := json.Marshal(schema)
 		if err != nil {
 			return result, err
@@ -392,6 +411,9 @@ func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target str
 	all, _ := cmd.Flags().GetBool("all")
 	if all != cmd.Flags().Changed("max-pages") {
 		return usageError(cmd, "Use --all together with --max-pages 1..10")
+	}
+	if handled, err := localCustomCheckRequest(cmd, r, method, basePrefix, u.EscapedPath(), q, body); handled {
+		return err
 	}
 	switch name {
 	case "user me":
@@ -524,6 +546,7 @@ func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target str
 		allowed = nil
 	case "work-item list":
 		path = p + "work-items/"
+		allowed = append(allowed, "blocking", "blocking__in", "blocked_by", "blocked_by__in", "relates_to", "relates_to__in", "parent_id", "parent_id__in", "workflow_id", "workflow_id__in")
 	case "work-item create":
 		if method != "POST" || len(body) == 0 {
 			return denied
@@ -900,6 +923,9 @@ func checkLocalResponse(cmd *cobra.Command, response httpx.Response, query url.V
 	invalid := &output.Error{Code: "invalid_response", Message: "Unexpected local v1 response or project", Command: commandName(cmd), Exit: 5, APIVersion: "v1", HTTPStatus: response.Status}
 	if localEcho(response.Data, os.Getenv("PLANE_CLI_API_KEY")) {
 		return invalid
+	}
+	if handled, err := localCustomValidateResponse(cmd, response, project, query); handled {
+		return err
 	}
 	name := commandName(cmd)
 	switch name {
