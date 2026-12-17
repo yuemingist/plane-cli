@@ -51,7 +51,7 @@ try:
     data = json.loads(ver_raw).get("data", {})
 except Exception:
     data = {}
-if data.get("origin") == "yuemingist/plane-cli" and data.get("mode") == "local-v1-readonly":
+if data.get("origin") == "yuemingist/plane-cli" and data.get("mode") in ("local-v1-readonly", "local-v1-controlled"):
     sys.exit(0)
 mp = pathlib.Path(manifest_path)
 if mp.is_file():
@@ -117,7 +117,7 @@ try:
 except Exception as e:
     raise SystemExit(f"源二进制 version 输出异常: {e}")
 assert d.get("origin") == "yuemingist/plane-cli", f"来源不匹配: {d}"
-assert d.get("mode") == "local-v1-readonly", f"模式不匹配: {d}"
+assert d.get("mode") in ("local-v1-readonly", "local-v1-controlled"), f"模式不匹配: {d}"
 assert d.get("os") == "darwin" and d.get("arch") == "arm64", f"架构不匹配: {d}"
 PY
 }

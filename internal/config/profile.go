@@ -18,6 +18,9 @@ const ProfileFileName = "profiles.json"
 // ErrUnsupportedProfileVersion indicates a daily profile targets a disallowed API version.
 var ErrUnsupportedProfileVersion = errors.New("本机只读模式仅支持 API v1，禁止切换到其他版本")
 
+// ErrControlledModeDisabled indicates controlled-write was requested on a read-only build.
+var ErrControlledModeDisabled = errors.New("当前只读锁定产物仅支持 read-only 模式，禁止启用 controlled-write")
+
 var AllowedRoles = []string{"owner", "pm", "product", "tech", "fe", "be", "qa", "ops"}
 
 // Profile stores strictly nonsecret daily target configuration for HaveShu roles.
@@ -72,6 +75,11 @@ func isCloudHost(host string) bool {
 
 // ValidateProfile checks nonsecret daily profile constraints and blocks cloud/v2 drift.
 func ValidateProfile(p Profile) (Profile, error) {
+	return ValidateProfileWithMode(p, false)
+}
+
+// ValidateProfileWithMode validates daily profiles with explicit controlled-write opt-in.
+func ValidateProfileWithMode(p Profile, allowControlled bool) (Profile, error) {
 	if p.Environment == "" {
 		p.Environment = "dev"
 	}
@@ -88,8 +96,14 @@ func ValidateProfile(p Profile) (Profile, error) {
 	if p.Mode == "" {
 		p.Mode = "read-only"
 	}
-	if p.Mode != "read-only" {
-		return p, errors.New("当前锁定版仅支持 read-only 只读模式")
+	switch p.Mode {
+	case "read-only":
+	case "controlled-write":
+		if !allowControlled {
+			return p, ErrControlledModeDisabled
+		}
+	default:
+		return p, errors.New("profile mode 仅支持 read-only 或 controlled-write")
 	}
 	base, err := CanonicalBase(p.BaseURL)
 	if err != nil {
@@ -190,8 +204,57 @@ func UpdateDailyProfiles(ctx context.Context, change func(*ProfileFile) error) (
 	return filepath.Join(dir, name), nil
 }
 
-// ResolveDailyProfile resolves daily target settings without fake defaults or plaintext credentials.
+// AuditEntry records a sanitized nonsecret mutation audit line in audit.jsonl.
+type AuditEntry struct {
+	Timestamp         string `json:"timestamp"`
+	Profile           string `json:"profile,omitempty"`
+	Role              string `json:"role,omitempty"`
+	Command           string `json:"command"`
+	Method            string `json:"method"`
+	TargetPath        string `json:"target_path"`
+	BodyBytes         int    `json:"body_bytes"`
+	DryRun            bool   `json:"dry_run"`
+	ExpectedUpdatedAt string `json:"expected_updated_at,omitempty"`
+	Outcome           string `json:"outcome"`
+	HTTPStatus        int    `json:"http_status,omitempty"`
+	ExitCode          int    `json:"exit_code"`
+	ErrorCode         string `json:"error_code,omitempty"`
+}
+
+// AppendAuditLog writes one nonsecret JSONL audit record next to profiles.json.
+func AppendAuditLog(ctx context.Context, entry AuditEntry) error {
+	dir, _, err := DailyDirectory()
+	if err != nil {
+		return err
+	}
+	s, err := Open(dir, true)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.Close() }()
+	unlock, err := s.Lock(ctx, "audit.jsonl.lock")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unlock() }()
+	prev, err := s.Read("audit.jsonl")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	line, err := json.Marshal(entry)
+	if err != nil {
+		return err
+	}
+	return s.Write("audit.jsonl", append(prev, append(line, '\n')...))
+}
+
+// ResolveDailyProfile resolves daily target settings in strict read-only mode.
 func ResolveDailyProfile(flags map[string]string, getenv func(string) string) (Resolved, Profile, string, error) {
+	return ResolveDailyProfileWithMode(flags, getenv, false)
+}
+
+// ResolveDailyProfileWithMode resolves daily target settings without fake defaults or plaintext credentials.
+func ResolveDailyProfileWithMode(flags map[string]string, getenv func(string) string, allowControlled bool) (Resolved, Profile, string, error) {
 	f, _, err := ReadDailyProfiles()
 	if err != nil {
 		return Resolved{}, Profile{}, "", err
@@ -213,7 +276,7 @@ func ResolveDailyProfile(flags map[string]string, getenv func(string) string) (R
 	if !ok {
 		return Resolved{}, Profile{}, "", errors.New("指定的 profile 不存在")
 	}
-	p, err = ValidateProfile(p)
+	p, err = ValidateProfileWithMode(p, allowControlled)
 	if err != nil {
 		return Resolved{}, Profile{}, "", err
 	}

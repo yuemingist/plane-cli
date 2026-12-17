@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -441,4 +442,143 @@ func TestLocalV1ProfileAggregateAllPages(t *testing.T) {
 	if calls.Load() != 2 || !strings.Contains(out, "页1") || !strings.Contains(out, "页2") {
 		t.Fatalf("expected 2 paginated calls, got calls=%d out=%s", calls.Load(), out)
 	}
+}
+
+func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
+	// 1. Strict read-only mode refuses controlled-write profile creation & writes.
+	t.Run("readonly-refuses-controlled-profile", func(t *testing.T) {
+		t.Setenv("PLANE_CLI_LOCAL", "1")
+		t.Setenv("PLANE_CLI_CONFIG_DIR", filepath.Join(t.TempDir(), "ro-cfg"))
+		c := workItemCatalog(t)
+		localInvoke(t, c, []string{"profile", "set", "bad-rw", "--base-url", "http://127.0.0.1:8000", "--workspace", "demo", "--project", approved, "--role", "pm", "--mode", "controlled-write"}, 7)
+	})
+
+	// 2. Controlled-write mode enforces read-only profile guard, dry-run, --yes, concurrency check, no blind retry, and audit.jsonl.
+	t.Run("controlled-write-s2-lifecycle", func(t *testing.T) {
+		var calls atomic.Int32
+		var simulateTimeout atomic.Bool
+		updatedTS := "2026-12-17T05:00:00Z"
+		id3 := "33333333-3333-4333-8333-333333333333"
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			if simulateTimeout.Load() {
+				time.Sleep(150 * time.Millisecond)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/comments/"+id3+"/"):
+				fmt.Fprintf(w, `{"id":"%s","project":"%s","updated_at":"%s"}`, id3, approved, updatedTS)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","project":"%s","comment_html":"<p>评论</p>"}`, id3, approved)
+			case r.Method == "PATCH" && strings.HasSuffix(r.URL.Path, "/comments/"+id3+"/"):
+				fmt.Fprintf(w, `{"id":"%s","project":"%s","comment_html":"<p>改</p>"}`, id3, approved)
+			case r.Method == "POST" && r.URL.Path == items:
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","project":"%s","name":"新建项"}`, id3, approved)
+			case r.Method == "PATCH" && r.URL.Path == items+item+"/":
+				fmt.Fprintf(w, `{"id":"%s","project":"%s","name":"改项"}`, item, approved)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/links/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","project":"%s","title":"链接"}`, id3, approved)
+			case r.Method == "PATCH" && strings.HasSuffix(r.URL.Path, "/links/"+id3+"/"):
+				fmt.Fprintf(w, `{"id":"%s","project":"%s","title":"新链接"}`, id3, approved)
+			case r.Method == "DELETE" && strings.HasSuffix(r.URL.Path, "/links/"+id3+"/"):
+				w.WriteHeader(http.StatusNoContent)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/relations/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `[{"id":"%s","project_id":"%s","relation_type":"blocking"}]`, id3, approved)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/relations/remove/"):
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(s.Close)
+
+		cfgDir := filepath.Join(t.TempDir(), "rw-cfg")
+		t.Setenv("PLANE_CLI_LOCAL", "rw")
+		t.Setenv("PLANE_CLI_CONFIG_DIR", cfgDir)
+		t.Setenv("PLANE_CLI_API_KEY", canary)
+		c := workItemCatalog(t)
+
+		localInvoke(t, c, []string{"profile", "set", "ro-pm", "--base-url", s.URL, "--workspace", "demo", "--project", approved, "--role", "pm"}, 0)
+		localInvoke(t, c, []string{"profile", "set", "rw-pm", "--base-url", s.URL, "--workspace", "demo", "--project", approved, "--role", "pm", "--mode", "controlled-write", "--default"}, 0)
+
+		// read-only profile on rw binary still fails closed with exit 7 and 0 HTTP calls.
+		localInvoke(t, c, []string{"--profile", "ro-pm", "work-item-comment", "create", "--work-item", item, "--comment-html", "<p>x</p>", "--yes"}, 7)
+		if calls.Load() != 0 {
+			t.Fatalf("read-only profile made HTTP request")
+		}
+
+		// Missing --yes fails with exit 2 and 0 HTTP calls.
+		localInvoke(t, c, []string{"work-item-comment", "create", "--work-item", item, "--comment-html", "<p>x</p>"}, 2)
+		if calls.Load() != 0 {
+			t.Fatalf("missing --yes triggered HTTP request")
+		}
+
+		// --dry-run succeeds with 0 HTTP calls.
+		dryOut := localInvoke(t, c, []string{"work-item-comment", "create", "--work-item", item, "--comment-html", "<p>preview</p>", "--dry-run"}, 0)
+		if calls.Load() != 0 || !strings.Contains(dryOut, `"dry_run":true`) {
+			t.Fatalf("dry-run failed: calls=%d out=%s", calls.Load(), dryOut)
+		}
+
+		// Comment create with --yes executes once.
+		localInvoke(t, c, []string{"work-item-comment", "create", "--work-item", item, "--comment-html", "<p>评论</p>", "--yes"}, 0)
+		if calls.Load() != 1 {
+			t.Fatalf("expected 1 call, got %d", calls.Load())
+		}
+
+		// Concurrency check mismatch aborts before PATCH (1 GET, 0 PATCH).
+		localInvoke(t, c, []string{"work-item-comment", "update", "--work-item", item, "--id", id3, "--comment-html", "<p>改</p>", "--if-unmodified-since", "2026-01-01T00:00:00Z", "--yes"}, 1)
+		if calls.Load() != 2 {
+			t.Fatalf("expected only preflight GET call, got total calls=%d", calls.Load())
+		}
+
+		// Concurrency check match runs GET + PATCH.
+		localInvoke(t, c, []string{"work-item-comment", "update", "--work-item", item, "--id", id3, "--comment-html", "<p>改</p>", "--if-unmodified-since", updatedTS, "--yes"}, 0)
+		if calls.Load() != 4 {
+			t.Fatalf("expected GET + PATCH, got total calls=%d", calls.Load())
+		}
+
+		// Work-item CRUD + link CRUD + relation create/remove.
+		bodyFile := filepath.Join(t.TempDir(), "rel.json")
+		if err := os.WriteFile(bodyFile, []byte(`{"relation_type":"blocking","issues":["`+id3+`"]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		remFile := filepath.Join(t.TempDir(), "rem.json")
+		if err := os.WriteFile(remFile, []byte(`{"related_issue":"`+id3+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{
+			{"work-item", "create", "--name", "新建项", "--yes"},
+			{"work-item", "update", "--id", item, "--name", "改项", "--yes"},
+			{"work-item-link", "create", "--work-item", item, "--title", "链接", "--url", "https://example.invalid", "--yes"},
+			{"work-item-link", "update", "--work-item", item, "--id", id3, "--title", "新链接", "--yes"},
+			{"work-item-link", "delete", "--work-item", item, "--id", id3, "--yes"},
+			{"work-item-relation", "create", "--work-item", item, "--body-file", bodyFile, "--yes"},
+			{"work-item-relation", "remove", "--work-item", item, "--body-file", remFile, "--yes"},
+		} {
+			localInvoke(t, c, args, 0)
+		}
+
+		// Mutation timeout never blindly retries (exactly 1 HTTP attempt).
+		before := calls.Load()
+		simulateTimeout.Store(true)
+		localInvoke(t, c, []string{"work-item-comment", "create", "--work-item", item, "--comment-html", "<p>超时</p>", "--request-timeout", "50ms", "--yes"}, 4)
+		if calls.Load() != before+1 {
+			t.Fatalf("expected exactly 1 attempt on write timeout (no retry), got %d", calls.Load()-before)
+		}
+
+		// Verify audit.jsonl recorded entries without leaking secrets.
+		auditBytes, err := os.ReadFile(filepath.Join(cfgDir, "audit.jsonl"))
+		if err != nil {
+			t.Fatalf("audit.jsonl missing: %v", err)
+		}
+		auditText := string(auditBytes)
+		if strings.Contains(auditText, canary) || !strings.Contains(auditText, `"outcome":"conflict"`) || !strings.Contains(auditText, `"outcome":"outcome_unknown"`) || !strings.Contains(auditText, `"dry_run":true`) {
+			t.Fatalf("unexpected audit log contents: %s", auditText)
+		}
+	})
 }

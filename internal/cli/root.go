@@ -117,8 +117,12 @@ func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]
 			return nil, err
 		}
 		root.Short = "HaveShu Plane CLI（本机只读 v1 模式）— local read-only API v1"
-		root.PersistentFlags().String("profile", "", "指定日常只读 profile 名称（也可设 PLANE_CLI_PROFILE）")
+		root.PersistentFlags().String("profile", "", "指定日常配置 profile 名称（也可设 PLANE_CLI_PROFILE）")
 		root.PersistentFlags().String("role", "", "核对执行角色（owner/pm/product/tech/fe/be/qa/ops，也可设 PLANE_CLI_ROLE）")
+		if localWriteCapable() {
+			root.Short = "HaveShu Plane CLI（本机受控读写 v1 模式）— local controlled API v1"
+			root.PersistentFlags().String("if-unmodified-since", "", "并发控制：期望目标资源当前的 updated_at 时间戳")
+		}
 	}
 	root.CompletionOptions.DisableDefaultCmd = true
 	// Parser errors can contain private names and values. Use only command metadata.

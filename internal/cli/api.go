@@ -18,25 +18,36 @@ import (
 // apiRequest is called only after the operation's complete input schema has
 // passed. No credential or network work occurs before confirmation/dry-run.
 func apiRequest(cmd *cobra.Command, method string, segments []string, query url.Values, body json.RawMessage, destructive bool) error {
-	r, e := effectiveSettings(cmd)
+	r, profile, isDaily, e := effectiveSettingsWithProfile(cmd)
 	if e != nil {
 		return e
 	}
 	dry, _ := cmd.Flags().GetBool("dry-run")
 	yes, _ := cmd.Flags().GetBool("yes")
+	mutation := cmd.Annotations["side_effect"] != "none" && cmd.Annotations["side_effect"] != "read"
 	target, e := httpx.RequestURL(r.BaseURL, segments, query)
 	if e != nil {
 		return &output.Error{Code: "usage_error", Message: "Invalid API request path", Command: commandName(cmd), Exit: 2}
 	}
 	if localMode() {
+		if mutation {
+			if err := checkControlledWriteProfile(cmd, profile, isDaily); err != nil {
+				return err
+			}
+		}
 		if err := checkLocalRequest(cmd, r, method, target, body); err != nil {
 			return err
 		}
 	}
+	expectedUpdatedAt, _ := cmd.Flags().GetString("if-unmodified-since")
 	if dry {
+		if mutation && localMode() {
+			recordControlledAudit(cmd, r, profile, method, target, len(body), true, expectedUpdatedAt, "dry_run", 0, 0, "")
+			return output.Success(cmd.OutOrStdout(), commandName(cmd), controlledDryRunPayload(method, target, r.APIVersion, body, expectedUpdatedAt))
+		}
 		return output.Success(cmd.OutOrStdout(), commandName(cmd), map[string]any{"method": method, "url": target, "body_present": len(body) != 0, "api_version": r.APIVersion, "requires_confirmation": destructive, "dry_run": true})
 	}
-	if destructive && !yes {
+	if (destructive || (mutation && localMode())) && !yes {
 		return &output.Error{Code: "confirmation_required", Message: "This operation requires --yes", Command: commandName(cmd), Exit: 2}
 	}
 	_, request := r.Deadlines()
@@ -65,7 +76,11 @@ func apiRequest(cmd *cobra.Command, method string, segments []string, query url.
 		return &output.Error{Code: "configuration_error", Message: "Could not initialize API transport or CA certificates", Command: commandName(cmd), Exit: 1}
 	}
 	client.EmptySuccessStatus, _ = strconv.Atoi(cmd.Annotations["empty_success_status"])
-	mutation := cmd.Annotations["side_effect"] != "none" && cmd.Annotations["side_effect"] != "read"
+	if mutation && localMode() {
+		if err := preflightControlledConcurrency(cmd, r, client, credential.Header, credential.Token, method, target); err != nil {
+			return err
+		}
+	}
 	var response httpx.Response
 	if mutation {
 		response, e = client.DoMutation(ctx, method, segments, query, body, credential.Header, credential.Token)
@@ -74,11 +89,28 @@ func apiRequest(cmd *cobra.Command, method string, segments []string, query url.
 		response, e = client.DoRead(ctx, method, segments, query, body, credential.Header, credential.Token)
 	}
 	if e != nil {
-		return apiTransportError(cmd, r.APIVersion, e)
+		mapped := apiTransportError(cmd, r.APIVersion, e)
+		if mutation && localMode() {
+			var oe *output.Error
+			if errors.As(mapped, &oe) {
+				outcome := "error"
+				if oe.OutcomeUnknown {
+					outcome = "outcome_unknown"
+				}
+				recordControlledAudit(cmd, r, profile, method, target, len(body), false, expectedUpdatedAt, outcome, oe.HTTPStatus, oe.Exit, oe.Code)
+			}
+		}
+		return mapped
 	}
 	if localMode() {
 		if err := checkLocalResponse(cmd, response, query, r.Project); err != nil {
+			if mutation {
+				recordControlledAudit(cmd, r, profile, method, target, len(body), false, expectedUpdatedAt, "invalid_response", response.Status, 5, "invalid_response")
+			}
 			return err
+		}
+		if mutation {
+			recordControlledAudit(cmd, r, profile, method, target, len(body), false, expectedUpdatedAt, "completed", response.Status, 0, "")
 		}
 	}
 	all, _ := cmd.Flags().GetBool("all")

@@ -232,26 +232,34 @@ func settingsError(cmd *cobra.Command, err error) error {
 }
 
 func effectiveSettings(cmd *cobra.Command) (config.Resolved, error) {
+	r, _, _, err := effectiveSettingsWithProfile(cmd)
+	return r, err
+}
+
+func effectiveSettingsWithProfile(cmd *cobra.Command) (config.Resolved, config.Profile, bool, error) {
 	flags := settingFlags(cmd)
 	if localMode() {
 		if config.TestLauncherActive(os.Getenv) {
 			if flags["profile"] != "" || os.Getenv("PLANE_CLI_PROFILE") != "" {
-				return config.Resolved{}, settingsError(cmd, errors.New("测试启动器模式下禁止混用日常 profile"))
+				return config.Resolved{}, config.Profile{}, false, settingsError(cmd, errors.New("测试启动器模式下禁止混用日常 profile"))
 			}
 			r, err := config.ResolveLocal(flags, os.Getenv)
 			if err != nil {
-				return r, settingsError(cmd, err)
+				return r, config.Profile{}, false, settingsError(cmd, err)
 			}
-			return r, nil
+			return r, config.Profile{Mode: "read-only"}, false, nil
 		}
-		r, _, _, err := config.ResolveDailyProfile(flags, os.Getenv)
+		r, p, _, err := config.ResolveDailyProfileWithMode(flags, os.Getenv, localWriteCapable())
 		if err != nil {
 			if errors.Is(err, config.ErrUnsupportedProfileVersion) {
-				return r, &output.Error{Code: "unsupported_version", Message: err.Error(), Command: commandName(cmd), Exit: 7}
+				return r, p, false, &output.Error{Code: "unsupported_version", Message: err.Error(), Command: commandName(cmd), Exit: 7}
 			}
-			return r, settingsError(cmd, err)
+			if errors.Is(err, config.ErrControlledModeDisabled) {
+				return r, p, false, &output.Error{Code: "operation_unavailable", Message: err.Error(), Command: commandName(cmd), Exit: 7}
+			}
+			return r, p, false, settingsError(cmd, err)
 		}
-		return r, nil
+		return r, p, true, nil
 	}
 	if cmd.Annotations["transport"] == "storage" {
 		// Signed storage destinations do not require a configured Plane API origin.
@@ -265,16 +273,16 @@ func effectiveSettings(cmd *cobra.Command) (config.Resolved, error) {
 		if !selected && os.Getenv("PLANE_CLI_CONNECTION") == "" {
 			empty := config.File{Version: config.Version, Connections: map[string]config.Connection{}}
 			if r, resolveErr := config.Resolve(empty, flags, os.Getenv); resolveErr == nil {
-				return r, nil
+				return r, config.Profile{}, false, nil
 			}
 		}
-		return config.Resolved{}, localError(cmd, err)
+		return config.Resolved{}, config.Profile{}, false, localError(cmd, err)
 	}
 	r, err := config.Resolve(f, flags, os.Getenv)
 	if err != nil {
-		return r, settingsError(cmd, err)
+		return r, config.Profile{}, false, settingsError(cmd, err)
 	}
-	return r, nil
+	return r, config.Profile{}, false, nil
 }
 
 func effectiveAPIVersion(cmd *cobra.Command) (string, error) {
