@@ -214,6 +214,8 @@ type AuditEntry struct {
 	TargetPath        string `json:"target_path"`
 	BodyBytes         int    `json:"body_bytes"`
 	DryRun            bool   `json:"dry_run"`
+	HighImpact        bool   `json:"high_impact,omitempty"`
+	ImpactCategory    string `json:"impact_category,omitempty"`
 	ExpectedUpdatedAt string `json:"expected_updated_at,omitempty"`
 	Outcome           string `json:"outcome"`
 	HTTPStatus        int    `json:"http_status,omitempty"`

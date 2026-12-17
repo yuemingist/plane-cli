@@ -556,7 +556,7 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 			{"work-item", "update", "--id", item, "--name", "改项", "--yes"},
 			{"work-item-link", "create", "--work-item", item, "--title", "链接", "--url", "https://example.invalid", "--yes"},
 			{"work-item-link", "update", "--work-item", item, "--id", id3, "--title", "新链接", "--yes"},
-			{"work-item-link", "delete", "--work-item", item, "--id", id3, "--yes"},
+			{"work-item-link", "delete", "--work-item", item, "--id", id3, "--yes", "--allow-high-impact"},
 			{"work-item-relation", "create", "--work-item", item, "--body-file", bodyFile, "--yes"},
 			{"work-item-relation", "remove", "--work-item", item, "--body-file", remFile, "--yes"},
 		} {
@@ -637,10 +637,10 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 			{"estimate", "point", "create", "--estimate", id3, "--body-file", ptFile, "--yes"},
 			{"milestone", "create", "--body-file", mileFile, "--yes"},
 			{"work-item", "set-milestone", "--work-item", item, "--body-file", msFile, "--yes"},
-			{"cycle", "transfer-work-items", "--id", id3, "--body-file", trFile, "--yes"},
+			{"cycle", "transfer-work-items", "--id", id3, "--body-file", trFile, "--yes", "--allow-high-impact"},
 			{"sticky", "create", "--name", "S1", "--yes"},
 			{"sticky", "update", "--id", id3, "--name", "S2", "--yes"},
-			{"sticky", "delete", "--id", id3, "--yes"},
+			{"sticky", "delete", "--id", id3, "--yes", "--allow-high-impact"},
 		} {
 			localInvoke(t, c, args, 0)
 		}
@@ -743,19 +743,19 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 			{"work-item-type", "enable", "--yes"},
 			{"work-item-type", "list"},
 			{"work-item-type", "create", "--body-file", typeFile, "--yes"},
-			{"work-item-type", "mark-default", "--id", id3, "--yes"},
-			{"work-item-type", "set-states", "--id", id3, "--body-file", statesFile, "--yes"},
+			{"work-item-type", "mark-default", "--id", id3, "--yes", "--allow-high-impact"},
+			{"work-item-type", "set-states", "--id", id3, "--body-file", statesFile, "--yes", "--allow-high-impact"},
 			{"epic", "create", "--name", "Epic1", "--yes"},
 			{"epic", "set-work-items", "--work-item", item, "--body-file", epicSubFile, "--yes"},
 			{"workflow", "enable", "--yes"},
-			{"workflow", "set-transitions", "--id", id3, "--body-file", trFile, "--yes"},
+			{"workflow", "set-transitions", "--id", id3, "--body-file", trFile, "--yes", "--allow-high-impact"},
 			{"workflow", "list-change-history", "--id", id3},
 			{"issue-property", "create", "--body-file", propFile, "--yes"},
 			{"issue-property", "bind", "--type-id", id3, "--body-file", bindFile, "--yes"},
 			{"work-item", "set-property-values", "--work-item", item, "--body-file", valsFile, "--yes"},
 			{"work-item", "list", "--scope", "project", "--blocked-by", item},
-			{"work-item", "bulk-edit", "--body-file", bulkFile, "--yes"},
-			{"work-item", "bulk-copy", "--body-file", bulkFile, "--yes"},
+			{"work-item", "bulk-edit", "--body-file", bulkFile, "--yes", "--allow-high-impact"},
+			{"work-item", "bulk-copy", "--body-file", bulkFile, "--yes", "--allow-high-impact"},
 			{"work-item", "vote", "--work-item", item, "--body-file", voteFile, "--yes"},
 			{"work-item", "branch-name", "--work-item", item},
 			{"project", "overview"},
@@ -826,14 +826,14 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 		for _, args := range [][]string{
 			{"search", "global", "--search", "Auth"},
 			{"saved-view", "create", "--body-file", viewFile, "--yes"},
-			{"saved-view", "share-set", "--view-id", id3, "--body-file", memFile, "--yes"},
-			{"saved-view", "publish", "--view-id", id3, "--yes"},
+			{"saved-view", "share-set", "--view-id", id3, "--body-file", memFile, "--yes", "--allow-high-impact"},
+			{"saved-view", "publish", "--view-id", id3, "--yes", "--allow-high-impact"},
 			{"published-view", "get-meta", "--anchor", "pub_anchor_1"},
 			{"page", "list"},
 			{"page", "summary"},
 			{"wiki", "tree"},
 			{"page-template", "create", "--body-file", tplFile, "--yes"},
-			{"page-template", "instantiate", "--template-id", id3, "--body-file", instFile, "--yes"},
+			{"page-template", "instantiate", "--template-id", id3, "--body-file", instFile, "--yes", "--allow-high-impact"},
 			{"notification", "unread"},
 			{"notification", "mark-read", "--id", id3, "--yes"},
 			{"notification", "mark-all-read", "--yes"},
@@ -924,11 +924,11 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 			{"dashboard", "create", "--body-file", dbFile, "--yes"},
 			{"dashboard", "add-widget", "--dashboard-id", id3, "--if-match", `"1"`, "--body-file", wdFile, "--yes"},
 			{"dashboard", "widget-data", "--dashboard-id", id3, "--widget-id", item, "--yes"},
-			{"automation", "create", "--body-file", auFile, "--yes"},
+			{"automation", "create", "--body-file", auFile, "--yes", "--allow-high-impact"},
 			{"automation", "list-runs", "--rule-id", id3},
 			{"recurrence", "set", "--work-item", item, "--body-file", reFile, "--yes"},
-			{"webhook", "create", "--body-file", whFile, "--yes"},
-			{"webhook", "regenerate-secret", "--id", id3, "--yes"},
+			{"webhook", "create", "--body-file", whFile, "--yes", "--allow-high-impact"},
+			{"webhook", "regenerate-secret", "--id", id3, "--yes", "--allow-high-impact"},
 			{"webhook", "list-logs", "--webhook-id", id3},
 		} {
 			localInvoke(t, c, args, 0)
@@ -939,6 +939,74 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 		}
 		if gotIfMatch != `"1"` {
 			t.Fatalf("expected If-Match header \"1\", got %q", gotIfMatch)
+		}
+	})
+
+	t.Run("high-impact-approval-gate", func(t *testing.T) {
+		id3 := "33333333-3333-4333-8333-333333333333"
+		var calls atomic.Int32
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == "DELETE" && strings.HasSuffix(r.URL.Path, "/bulk-delete/"):
+				fmt.Fprint(w, `{"message":"1 issues were deleted"}`)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/bulk-archive/"):
+				fmt.Fprint(w, `{"archived_at":"2026-12-17"}`)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/regenerate/"):
+				fmt.Fprint(w, `{"secret_key":"rotated"}`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(s.Close)
+
+		cfgDir := filepath.Join(t.TempDir(), "s7-cfg")
+		t.Setenv("PLANE_CLI_LOCAL", "rw")
+		t.Setenv("PLANE_CLI_CONFIG_DIR", cfgDir)
+		t.Setenv("PLANE_CLI_API_KEY", canary)
+		c := workItemCatalog(t)
+		localInvoke(t, c, []string{"profile", "set", "s7-pm", "--base-url", s.URL, "--workspace", "demo", "--project", approved, "--role", "pm", "--mode", "controlled-write", "--default"}, 0)
+
+		bulkFile := filepath.Join(t.TempDir(), "bulk-del.json")
+		if err := os.WriteFile(bulkFile, []byte(`{"issue_ids":["`+item+`"]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		// 1. Dry-run succeeds without --allow-high-impact and discloses reversibility metadata.
+		code, dryOut, diag := invoke(t, c, []string{"work-item", "bulk-delete", "--body-file", bulkFile, "--dry-run"}, nil)
+		if code != 0 || diag != "" || !strings.Contains(dryOut, `"high_impact":true`) || !strings.Contains(dryOut, `"reversible":false`) || !strings.Contains(dryOut, `"requires_high_impact_approval":true`) {
+			t.Fatalf("unexpected high-impact dry-run output: code=%d out=%q diag=%q", code, dryOut, diag)
+		}
+
+		// 2. Without --allow-high-impact, high-impact ops fail locally with exit 7 and zero HTTP requests.
+		localInvoke(t, c, []string{"work-item", "bulk-delete", "--body-file", bulkFile, "--yes"}, 7)
+		localInvoke(t, c, []string{"work-item", "bulk-archive", "--body-file", bulkFile, "--yes"}, 7)
+		localInvoke(t, c, []string{"webhook", "regenerate-secret", "--id", id3, "--yes"}, 7)
+		if calls.Load() != 0 {
+			t.Fatalf("expected 0 HTTP requests when --allow-high-impact omitted, got %d", calls.Load())
+		}
+
+		// 3. Tier-0 forbidden ops stay permanently disabled (exit 7) even with --allow-high-impact.
+		localInvoke(t, c, []string{"project", "delete", "--id", approved, "--yes", "--allow-high-impact"}, 7)
+		localInvoke(t, c, []string{"work-item", "delete", "--id", item, "--yes", "--allow-high-impact"}, 7)
+		if calls.Load() != 0 {
+			t.Fatalf("expected 0 HTTP requests for Tier-0 disabled ops, got %d", calls.Load())
+		}
+
+		// 4. Approved invocation with --yes --allow-high-impact executes and records audit entry.
+		localInvoke(t, c, []string{"work-item", "bulk-delete", "--body-file", bulkFile, "--yes", "--allow-high-impact"}, 0)
+		localInvoke(t, c, []string{"webhook", "regenerate-secret", "--id", id3, "--yes", "--allow-high-impact"}, 0)
+		if calls.Load() != 2 {
+			t.Fatalf("expected 2 HTTP calls after approval, got %d", calls.Load())
+		}
+		auditBytes, err := os.ReadFile(filepath.Join(cfgDir, "audit.jsonl"))
+		if err != nil {
+			t.Fatalf("missing audit.jsonl: %v", err)
+		}
+		auditText := string(auditBytes)
+		if !strings.Contains(auditText, `"outcome":"blocked_high_impact"`) || !strings.Contains(auditText, `"high_impact":true`) || !strings.Contains(auditText, `"impact_category":"destructive_delete"`) {
+			t.Fatalf("unexpected audit.jsonl for high-impact gate: %s", auditText)
 		}
 	})
 }

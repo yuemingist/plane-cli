@@ -1,5 +1,5 @@
 #!/bin/sh
-# HaveShu locked plane-cli user-directory installer for macOS arm64.
+# HaveShu locked plane-cli user-directory installer for macOS & Linux (arm64 / amd64).
 # Supports install, upgrade, rollback, uninstall, and status checks without
 # overwriting upstream/unmanaged binaries or deleting user configuration data.
 set -eu
@@ -10,30 +10,70 @@ STATE_DIR=${HAVESHU_INSTALL_STATE_DIR:-"$HOME/.local/share/haveshu-plane-cli"}
 DEST="$BIN_DIR/plane-cli"
 MANIFEST="$STATE_DIR/install-manifest.json"
 BACKUP_DIR="$STATE_DIR/backups"
-SOURCE_BIN=${HAVESHU_SOURCE_BIN:-"$REPO_ROOT/.bin/out/plane-cli-darwin-arm64"}
+TARGET_MODE=${HAVESHU_MODE:-"readonly"}
+
+detect_host_platform() {
+  os_raw=${HAVESHU_TARGET_OS:-$(uname -s)}
+  arch_raw=${HAVESHU_TARGET_ARCH:-$(uname -m)}
+  case "$os_raw" in
+    Darwin|darwin) TARGET_OS="darwin" ;;
+    Linux|linux) TARGET_OS="linux" ;;
+    *)
+      printf '当前仅支持 macOS 与 Linux（检测到 OS=%s）。\n' "$os_raw" >&2
+      exit 1
+      ;;
+  esac
+  case "$arch_raw" in
+    arm64|aarch64) TARGET_ARCH="arm64" ;;
+    x86_64|amd64) TARGET_ARCH="amd64" ;;
+    *)
+      printf '当前仅支持 arm64 与 amd64（检测到 ARCH=%s）。\n' "$arch_raw" >&2
+      exit 1
+      ;;
+  esac
+}
+
+resolve_source_paths() {
+  detect_host_platform
+  case "$TARGET_MODE" in
+    readonly)
+      BUILD_TARGET="${TARGET_OS}-${TARGET_ARCH}"
+      DEFAULT_BIN="$REPO_ROOT/.bin/out/plane-cli-${TARGET_OS}-${TARGET_ARCH}"
+      ;;
+    controlled)
+      BUILD_TARGET="${TARGET_OS}-${TARGET_ARCH}-controlled"
+      DEFAULT_BIN="$REPO_ROOT/.bin/out/plane-cli-controlled-${TARGET_OS}-${TARGET_ARCH}"
+      ;;
+    *)
+      printf '不支持的 HAVESHU_MODE=%s（仅限 readonly / controlled）。\n' "$TARGET_MODE" >&2
+      exit 2
+      ;;
+  esac
+  SOURCE_BIN=${HAVESHU_SOURCE_BIN:-"$DEFAULT_BIN"}
+}
 
 usage() {
   cat >&2 <<'EOF'
-用法: sh scripts/install-local.sh <install|upgrade|rollback|uninstall|status> [--build]
+用法: sh scripts/install-local.sh <install|upgrade|rollback|uninstall|status> [--build] [--controlled]
 环境变量（可选）:
   HAVESHU_BIN_DIR            安装目录（默认 ~/.local/bin）
   HAVESHU_INSTALL_STATE_DIR  安装元数据与回退备份目录（默认 ~/.local/share/haveshu-plane-cli）
-  HAVESHU_SOURCE_BIN         源二进制路径（默认 .bin/out/plane-cli-darwin-arm64）
+  HAVESHU_MODE               安装模式 readonly（默认）或 controlled
+  HAVESHU_SOURCE_BIN         源二进制路径（默认按当前 OS/Arch 与模式自动匹配 .bin/out/ 下产物）
+  HAVESHU_TARGET_OS          覆盖平台 OS（darwin / linux）
+  HAVESHU_TARGET_ARCH        覆盖平台架构（arm64 / amd64）
 EOF
   exit 2
 }
 
-require_darwin_arm64() {
-  os_name=$(uname -s)
-  arch_name=$(uname -m)
-  if [ "$os_name" != "Darwin" ] || [ "$arch_name" != "arm64" ]; then
-    printf '当前仅支持 macOS arm64（检测到 %s/%s）；Linux/其他架构后续按需补齐。\n' "$os_name" "$arch_name" >&2
-    exit 1
-  fi
-}
-
 sha256_file() {
-  shasum -a 256 "$1" | awk '{print $1}'
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  elif command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"
+  fi
 }
 
 inspect_binary_json() {
@@ -102,23 +142,25 @@ check_path_conflicts() {
 
 ensure_source_binary() {
   do_build=$1
+  resolve_source_paths
   if [ "$do_build" = "1" ]; then
-    (cd "$REPO_ROOT" && sh scripts/local-v1.sh darwin)
+    (cd "$REPO_ROOT" && sh scripts/local-v1.sh "$BUILD_TARGET")
   fi
   if [ ! -x "$SOURCE_BIN" ]; then
-    printf '缺少源二进制 %s；请先执行 sh scripts/local-v1.sh darwin 或传 --build\n' "$SOURCE_BIN" >&2
+    printf '缺少源二进制 %s；请先执行 sh scripts/local-v1.sh %s 或传 --build\n' "$SOURCE_BIN" "$BUILD_TARGET" >&2
     exit 1
   fi
   ver_json=$(inspect_binary_json "$SOURCE_BIN")
-  python3 - "$ver_json" <<'PY'
+  python3 - "$ver_json" "$TARGET_OS" "$TARGET_ARCH" <<'PY'
 import json, sys
+ver_raw, want_os, want_arch = sys.argv[1:4]
 try:
-    d = json.loads(sys.argv[1])["data"]
+    d = json.loads(ver_raw)["data"]
 except Exception as e:
     raise SystemExit(f"源二进制 version 输出异常: {e}")
 assert d.get("origin") == "yuemingist/plane-cli", f"来源不匹配: {d}"
 assert d.get("mode") in ("local-v1-readonly", "local-v1-controlled"), f"模式不匹配: {d}"
-assert d.get("os") == "darwin" and d.get("arch") == "arm64", f"架构不匹配: {d}"
+assert d.get("os") == want_os and d.get("arch") == want_arch, f"架构不匹配（期望 {want_os}/{want_arch}）: {d}"
 PY
 }
 
@@ -163,7 +205,7 @@ atomic_install_file() {
 do_install_or_upgrade() {
   action=$1
   do_build=$2
-  require_darwin_arm64
+  detect_host_platform
   ensure_source_binary "$do_build"
   mkdir -p "$BIN_DIR" "$BACKUP_DIR"
   chmod 700 "$STATE_DIR" "$BACKUP_DIR"
@@ -217,7 +259,7 @@ PY
 }
 
 do_rollback() {
-  require_darwin_arm64
+  detect_host_platform
   if [ ! -f "$MANIFEST" ]; then
     printf '缺少安装清单 %s，无法回退。\n' "$MANIFEST" >&2
     exit 1
@@ -277,6 +319,7 @@ do_build=0
 for arg in "$@"; do
   case "$arg" in
     --build) do_build=1 ;;
+    --controlled) TARGET_MODE="controlled" ;;
     *) usage ;;
   esac
 done

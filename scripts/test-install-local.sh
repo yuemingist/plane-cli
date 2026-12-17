@@ -97,7 +97,34 @@ fi
 [ -x "$UPSTREAM_DIR/plane-cli" ]
 echo "PASS S0.2-3: refused to overwrite/uninstall upstream binary"
 
-# 5. Uninstall HaveShu binary and verify user daily config file stays intact.
+# 5. Multi-arch controlled mode selection & uninstall preserving user daily config file.
+CTL_BIN="$REPO_ROOT/.bin/out/plane-cli-controlled-darwin-arm64"
+if [ -x "$CTL_BIN" ]; then
+  HOME_C="$TMP_ROOT/home_c"
+  BIN_C="$HOME_C/.local/bin"
+  STATE_C="$HOME_C/.local/share/haveshu-plane-cli"
+  mkdir -p "$BIN_C"
+  HOME="$HOME_C" PATH="$BIN_C:/usr/bin:/bin" HAVESHU_BIN_DIR="$BIN_C" HAVESHU_INSTALL_STATE_DIR="$STATE_C" \
+    sh "$REPO_ROOT/scripts/install-local.sh" install --controlled >/dev/null
+  ctl_ver=$(HOME="$HOME_C" PATH="$BIN_C:/usr/bin:/bin" plane-cli version)
+  python3 - "$ctl_ver" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])["data"]
+assert d["mode"] == "local-v1-controlled" and (d["os"], d["arch"]) == ("darwin", "arm64")
+PY
+  echo "PASS S7.2-1: multi-arch auto-resolved controlled binary install"
+fi
+
+# 6. Verify cross-platform OS/Arch validation rejects mismatched binary metadata.
+if HOME="$HOME_A" PATH="$BIN_A:/usr/bin:/bin" HAVESHU_BIN_DIR="$BIN_A" HAVESHU_INSTALL_STATE_DIR="$STATE_A" \
+   HAVESHU_TARGET_OS="linux" HAVESHU_TARGET_ARCH="amd64" HAVESHU_SOURCE_BIN="$SRC_BIN" \
+   sh "$REPO_ROOT/scripts/install-local.sh" upgrade 2>/dev/null; then
+  echo "FAIL: installer accepted mismatched os/arch binary" >&2
+  exit 1
+fi
+echo "PASS S7.2-2: rejected mismatched platform binary"
+
+# 7. Uninstall HaveShu binary and verify user daily config file stays intact.
 HOME="$HOME_A" PATH="$BIN_A:/usr/bin:/bin" HAVESHU_BIN_DIR="$BIN_A" HAVESHU_INSTALL_STATE_DIR="$STATE_A" \
   sh "$REPO_ROOT/scripts/install-local.sh" uninstall
 [ ! -e "$BIN_A/plane-cli" ]
