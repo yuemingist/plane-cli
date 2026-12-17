@@ -69,7 +69,25 @@ func newLocalPlan(c spec.Catalog) (*LocalPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &LocalPlan{Catalog: catalog, operations: map[string]*localOperation{}, known: map[string]bool{}, takesValue: map[string]bool{}}
+	p := &LocalPlan{
+		Catalog:    catalog,
+		operations: map[string]*localOperation{},
+		known:      map[string]bool{},
+		takesValue: map[string]bool{
+			"if-unmodified-since": true,
+			"if-match":            true,
+			"body-file":           true,
+			"profile":             true,
+			"role":                true,
+			"output":              true,
+			"api-version":         true,
+			"base-url":            true,
+			"workspace":           true,
+			"project":             true,
+			"timeout":             true,
+			"request-timeout":     true,
+		},
+	}
 	index := func(d spec.Command) {
 		p.known[strings.Join(d.Path, " ")] = true
 		for _, v := range d.Versions {

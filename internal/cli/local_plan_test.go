@@ -211,6 +211,36 @@ func TestLocalV1DisabledDifference(t *testing.T) {
 	}
 }
 
+func TestLocalV1ReadOnlyRejects(t *testing.T) {
+	var netCalls atomic.Int32
+	c := localFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		netCalls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	t.Setenv("PLANE_CLI_LOCAL", "1")
+	roBanned := []string{"v2", "advanced-search", "create", "auth-mode", "expand", "project-page", "--allow-high-impact"}
+	cases := [][]string{
+		{"work-item", "update", "--id", item, "--priority", "low", "--if-unmodified-since", "2026-12-17T00:00:00Z", "--yes"},
+		{"work-item", "update", "--id", item, "--body-file", "foo.json", "--yes"},
+		{"dashboard", "add-widget", "--id", item, "--if-match", `"rev"`, "--yes"},
+		{"dashboard", "add-widget", "--dashboard-id", item, "--if-match", `"rev"`, "--yes"},
+	}
+	for _, args := range cases {
+		code, out, diag := invoke(t, c, args, nil)
+		if code != 7 || out != "" || !strings.Contains(diag, `"operation_unavailable"`) {
+			t.Fatalf("%v => code=%d out=%q diag=%q; want exit 7", args, code, out, diag)
+		}
+		for _, banned := range roBanned {
+			if strings.Contains(diag, banned) {
+				t.Fatalf("%v diagnostic leaked banned substring %q: %s", args, banned, diag)
+			}
+		}
+	}
+	if netCalls.Load() != 0 {
+		t.Fatalf("read-only rejects made %d network requests, want 0", netCalls.Load())
+	}
+}
+
 func TestLocalV1PolicyDiscovery(t *testing.T) {
 	c := workItemCatalog(t)
 	t.Setenv("PLANE_CLI_LOCAL", "rw")
