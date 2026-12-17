@@ -16,7 +16,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func aggregatePages(cmd *cobra.Command, ctx context.Context, client *httpx.Client, segments []string, query url.Values, header, token, version string, first httpx.Response) (result error) {
+func aggregatePages(cmd *cobra.Command, ctx context.Context, client *httpx.Client, segments []string, query url.Values, header, token, version, project string, first httpx.Response) (result error) {
 	pages := 0
 	name := commandName(cmd)
 	defer func() {
@@ -129,7 +129,7 @@ func aggregatePages(cmd *cobra.Command, ctx context.Context, client *httpx.Clien
 			return apiTransportError(cmd, version, err)
 		}
 		if localMode() {
-			if err := checkLocalResponse(cmd, response, query, os.Getenv("PLANE_CLI_LOCAL_PROJECT")); err != nil {
+			if err := checkLocalResponse(cmd, response, query, project); err != nil {
 				return err
 			}
 		}

@@ -74,3 +74,11 @@ sh scripts/local-v1.sh native-test           # 三项离线检查 + 两个本机
   - 离线测试/冒烟启动器继续仅通过 `PLANE_CLI_TEST_LAUNCHER=1` 或 `PLANE_CLI_LOCAL_{BASE_URL,WORKSPACE,PROJECT}` 生效，拒绝混用 `--profile`。
   - 日常配置位于 `~/Library/Application Support/haveshu-plane-cli/profiles.json`（或 `PLANE_CLI_PROFILE_FILE`），权限 `0700`/`0600`，`DisallowUnknownFields` 严格禁止写入任何明文凭据；凭据仅由运行时 `PLANE_CLI_API_KEY` 注入。
   - 通过 `plane-cli profile <set|list|show|use|remove>` 绑定实例、工作区、项目与角色（`owner/pm/product/tech/fe/be/qa/ops`），默认开发只读（`api_version: "v1"`、`mode: "read-only"`），显式拒绝 `plane.so` 云端域名及 `v2`；无配置时不提供假数据且不发请求；中文帮助与 `--retry-on-429`（仅限只读按 `Retry-After` 退避重试 1 次）均已内置。
+
+## S1.2：上下文与工作项完整追溯只读扩展（26 条 v1 只读命令）
+
+- 在保持写入与高风险端点继续硬拒（退出码 `7`）的前提下，于 S1.1 首批 7 条只读命令基础上扩展 19 条上下文/详情只读命令（共 26 条，仍严格限制为 `GET`、无 body、精准路由与响应校验）：
+  - **账号与项目上下文**：`user me`、`project get`、`project summary`（将服务端已挂载的 `GET /api/v1/.../projects/<id>/summary/` 映射至只读 v1，且 `--id` 必须与当前配置项目一致）
+  - **成员 / 状态 / 标签 / 估算**：`member workspace list`、`member project list`、`member project get`、`state list --scope project`、`state get --scope project`、`label list`、`label get`、`estimate get`、`estimate point list`（注：`estimate*` 在 `plane/main` 尚未挂载 `plane/api/urls/estimate.py`，待服务端开启后再联调）
+  - **工作项编号与关联追溯**：`work-item get-by-identifier --identifier <KEY-NUM>`（按响应 `project` 校验强制防跨项目串读）、`work-item-comment get`、`work-item-activity list/get`、`work-item-link list/get`、`work-item-relation list`
+- 同步修复 **BUG-S1.1-01**：`aggregatePages` 改为传递已解析的 `r.Project`，解决使用日常 Profile 执行 `work-item list --scope project --all --max-pages N` 在第 2 页失败的问题。

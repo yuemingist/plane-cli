@@ -299,7 +299,7 @@ func TestPaginationReviewDerivedContextErrors(t *testing.T) {
 					ctx, cancel = context.WithDeadline(cmd.Context(), time.Now().Add(-time.Second))
 				}
 				cancel()
-				return aggregatePages(cmd, ctx, nil, nil, url.Values{}, "", "", "v2", httpx.Response{Data: json.RawMessage(`{"data":[],"next":null,"pagination":{"style":"offset"}}`), Status: 200})
+				return aggregatePages(cmd, ctx, nil, nil, url.Values{}, "", "", "v2", "", httpx.Response{Data: json.RawMessage(`{"data":[],"next":null,"pagination":{"style":"offset"}}`), Status: 200})
 			}
 			code, stdout, stderr := invoke(t, workItemCatalog(t), paginationReviewArgs("v2", "https://example.invalid"), handlers)
 			wantCode, wantExit := "interrupted", 130
