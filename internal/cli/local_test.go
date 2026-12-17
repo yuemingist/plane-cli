@@ -844,4 +844,101 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 			localInvoke(t, c, args, 0)
 		}
 	})
+
+	t.Run("controlled-write-s6-ops", func(t *testing.T) {
+		id3 := "33333333-3333-4333-8333-333333333333"
+		gotIfMatch := ""
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/issue-time-logs/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","duration_minutes":60}`, id3)
+			case r.Method == "GET" && (strings.HasSuffix(r.URL.Path, "/issue-time-logs/summary/") ||
+				strings.HasSuffix(r.URL.Path, "/m2-reports/summary/") ||
+				strings.HasSuffix(r.URL.Path, "/m2-reports/breakdown/") ||
+				strings.HasSuffix(r.URL.Path, "/m2-reports/work-items/") ||
+				strings.HasSuffix(r.URL.Path, "/default-analytics/") ||
+				strings.HasSuffix(r.URL.Path, "/recurring-work-items/")):
+				fmt.Fprint(w, `{"total_minutes":60}`)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/custom-dashboards/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","revision":1}`, id3)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/custom-dashboards/"+id3+"/widgets/"):
+				gotIfMatch = r.Header.Get("If-Match")
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"widget":{"id":"%s"},"revision":2}`, item)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/data/"):
+				fmt.Fprint(w, `{"data":{}}`)
+			case r.Method == "POST" && (strings.HasSuffix(r.URL.Path, "/export-issues/") || strings.HasSuffix(r.URL.Path, "/issue-time-logs/exports/")):
+				w.WriteHeader(http.StatusAccepted)
+				fmt.Fprint(w, `{"status":"queued"}`)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/automations/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","project":"%s","name":"Rule1"}`, id3, approved)
+			case r.Method == "GET" && (strings.HasSuffix(r.URL.Path, "/automations/") || strings.HasSuffix(r.URL.Path, "/runs/") || strings.HasSuffix(r.URL.Path, "/webhooks/") || strings.HasSuffix(r.URL.Path, "/webhook-logs/"+id3+"/")):
+				fmt.Fprint(w, `[]`)
+			case r.Method == "PUT" && strings.HasSuffix(r.URL.Path, "/recurrence/"):
+				fmt.Fprint(w, `{"enabled":true}`)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/webhooks/"):
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","url":"https://webhook.example.com/hook"}`, id3)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/regenerate/"):
+				fmt.Fprint(w, `{"secret_key":"rotated"}`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(s.Close)
+
+		cfgDir := filepath.Join(t.TempDir(), "s6-cfg")
+		t.Setenv("PLANE_CLI_LOCAL", "rw")
+		t.Setenv("PLANE_CLI_CONFIG_DIR", cfgDir)
+		t.Setenv("PLANE_CLI_API_KEY", canary)
+		c := workItemCatalog(t)
+		localInvoke(t, c, []string{"profile", "set", "s6-pm", "--base-url", s.URL, "--workspace", "demo", "--project", approved, "--role", "pm", "--mode", "controlled-write", "--default"}, 0)
+
+		tmp := t.TempDir()
+		tlFile := filepath.Join(tmp, "tl.json")
+		dbFile := filepath.Join(tmp, "db.json")
+		wdFile := filepath.Join(tmp, "wd.json")
+		exFile := filepath.Join(tmp, "ex.json")
+		auFile := filepath.Join(tmp, "au.json")
+		reFile := filepath.Join(tmp, "re.json")
+		whFile := filepath.Join(tmp, "wh.json")
+		_ = os.WriteFile(tlFile, []byte(`{"duration_minutes":60,"date":"2026-12-17"}`), 0o600)
+		_ = os.WriteFile(dbFile, []byte(`{"name":"Board","project_ids":["`+approved+`"]}`), 0o600)
+		_ = os.WriteFile(wdFile, []byte(`{"title":"KPI","type":"counter","config":{"metric":"issue_count"}}`), 0o600)
+		_ = os.WriteFile(exFile, []byte(`{"provider":"csv","project_ids":["`+approved+`"]}`), 0o600)
+		_ = os.WriteFile(auFile, []byte(`{"name":"Rule1","enabled":true}`), 0o600)
+		_ = os.WriteFile(reFile, []byte(`{"enabled":true,"frequency":"weekly","interval":1}`), 0o600)
+		_ = os.WriteFile(whFile, []byte(`{"url":"https://webhook.example.com/hook","is_active":false}`), 0o600)
+
+		for _, args := range [][]string{
+			{"worklog", "create", "--work-item", item, "--body-file", tlFile, "--yes"},
+			{"worklog", "workspace-summary", "--date-from", "2026-12-17", "--date-to", "2026-12-17"},
+			{"report", "summary", "--project-ids", approved},
+			{"report", "breakdown", "--project-ids", approved, "--group-by", "priority"},
+			{"report", "drill", "--project-ids", approved, "--group-by", "priority", "--bucket", "none"},
+			{"analytic", "get"},
+			{"dashboard", "create", "--body-file", dbFile, "--yes"},
+			{"dashboard", "add-widget", "--dashboard-id", id3, "--if-match", `"1"`, "--body-file", wdFile, "--yes"},
+			{"dashboard", "widget-data", "--dashboard-id", id3, "--widget-id", item, "--yes"},
+			{"automation", "create", "--body-file", auFile, "--yes"},
+			{"automation", "list-runs", "--rule-id", id3},
+			{"recurrence", "set", "--work-item", item, "--body-file", reFile, "--yes"},
+			{"webhook", "create", "--body-file", whFile, "--yes"},
+			{"webhook", "regenerate-secret", "--id", id3, "--yes"},
+			{"webhook", "list-logs", "--webhook-id", id3},
+		} {
+			localInvoke(t, c, args, 0)
+		}
+		code, out, diag := invoke(t, c, []string{"export", "worklogs", "--body-file", exFile, "--yes"}, nil)
+		if code != 0 || !strings.Contains(out, `"status":"accepted"`) || diag != "" {
+			t.Fatalf("export worklogs unexpected: code=%d out=%q diag=%q", code, out, diag)
+		}
+		if gotIfMatch != `"1"` {
+			t.Fatalf("expected If-Match header \"1\", got %q", gotIfMatch)
+		}
+	})
 }

@@ -362,6 +362,241 @@ var anchorRE = regexp.MustCompile(`^[A-Za-z0-9_-]{4,128}$`)
 
 func init() {
 	s3AndS4CustomSpecs = append(s3AndS4CustomSpecs, s5CustomSpecs...)
+	s3AndS4CustomSpecs = append(s3AndS4CustomSpecs, s6CustomSpecs...)
+}
+
+var s6CustomSpecs = []customSpec{
+	// S6.1: Worklogs, Reports, Analytics, Custom Dashboards & Exporters
+	{
+		Path: []string{"worklog", "list"}, Handler: "worklog-list",
+		Summary: "列出工作项下的工时记录", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/work-items/{work_item_id}/issue-time-logs/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, PathFlags: []string{"work-item"}, QueryFlags: []string{"date-from", "date-to"},
+	},
+	{
+		Path: []string{"worklog", "create"}, Handler: "worklog-create",
+		Summary: "【受控写】在工作项下登记工时记录", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/work-items/{work_item_id}/issue-time-logs/",
+		ResponseFmt: "object", ExpectedOK: []int{201}, PathFlags: []string{"work-item"}, RequireBody: true,
+	},
+	{
+		Path: []string{"worklog", "update"}, Handler: "worklog-update",
+		Summary: "【受控写】修改工时记录", SideEffect: "write",
+		Method: http.MethodPatch, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/work-items/{work_item_id}/issue-time-logs/{id}/",
+		ResponseFmt: "object", ExpectedOK: []int{200}, PathFlags: []string{"work-item", "id"}, RequireBody: true,
+	},
+	{
+		Path: []string{"worklog", "delete"}, Handler: "worklog-delete",
+		Summary: "【受控写】删除工时记录", SideEffect: "write",
+		Method: http.MethodDelete, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/work-items/{work_item_id}/issue-time-logs/{id}/",
+		ResponseFmt: "void", ExpectedOK: []int{204}, PathFlags: []string{"work-item", "id"},
+	},
+	{
+		Path: []string{"worklog", "summary"}, Handler: "worklog-summary",
+		Summary: "读取工作项工时汇总统计", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/work-items/{work_item_id}/issue-time-logs/summary/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, PathFlags: []string{"work-item"},
+	},
+	{
+		Path: []string{"worklog", "project-summary"}, Handler: "worklog-project-summary",
+		Summary: "读取项目维度的工时汇总统计", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/issue-time-logs/summary/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, QueryFlags: []string{"date-from", "date-to"},
+	},
+	{
+		Path: []string{"worklog", "workspace-summary"}, Handler: "worklog-workspace-summary",
+		Summary: "读取工作区维度的工时汇总统计", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/issue-time-logs/summary/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, QueryFlags: []string{"date-from", "date-to"},
+	},
+	{
+		Path: []string{"report", "summary"}, Handler: "report-summary",
+		Summary: "读取工作区 M2 报表汇总指标", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/m2-reports/summary/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, QueryFlags: []string{"project-ids"},
+	},
+	{
+		Path: []string{"report", "breakdown"}, Handler: "report-breakdown",
+		Summary: "读取工作区 M2 报表分组拆解", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/m2-reports/breakdown/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, QueryFlags: []string{"project-ids", "group-by"},
+	},
+	{
+		Path: []string{"report", "drill"}, Handler: "report-drill",
+		Summary: "下钻读取 M2 报表工作项明细", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/m2-reports/work-items/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, QueryFlags: []string{"project-ids", "group-by", "bucket"},
+	},
+	{
+		Path: []string{"analytic", "get"}, Handler: "analytic-get",
+		Summary: "读取工作区默认分析统计", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/default-analytics/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"analytic", "project-stats"}, Handler: "analytic-project-stats",
+		Summary: "读取工作区各项目统计排行", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/project-stats/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"analytic", "project-advance"}, Handler: "analytic-project-advance",
+		Summary: "读取批准项目高级分析数据", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/advance-analytics/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"dashboard", "list"}, Handler: "dashboard-list",
+		Summary: "列出工作区自定义仪表盘", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/custom-dashboards/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"dashboard", "get"}, Handler: "dashboard-get",
+		Summary: "读取自定义仪表盘详情与版本号", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/custom-dashboards/{dashboard_id}/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, PathFlags: []string{"dashboard-id"},
+	},
+	{
+		Path: []string{"dashboard", "create"}, Handler: "dashboard-create",
+		Summary: "【受控写】新建自定义仪表盘", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/custom-dashboards/",
+		ResponseFmt: "object", ExpectedOK: []int{201}, RequireBody: true,
+	},
+	{
+		Path: []string{"dashboard", "delete"}, Handler: "dashboard-delete",
+		Summary: "【受控写】删除自定义仪表盘", SideEffect: "write",
+		Method: http.MethodDelete, Route: "/api/v1/workspaces/{workspace_slug}/custom-dashboards/{dashboard_id}/",
+		ResponseFmt: "void", ExpectedOK: []int{204}, PathFlags: []string{"dashboard-id"},
+	},
+	{
+		Path: []string{"dashboard", "clone"}, Handler: "dashboard-clone",
+		Summary: "【受控写】克隆自定义仪表盘", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/custom-dashboards/{dashboard_id}/clone/",
+		ResponseFmt: "object", ExpectedOK: []int{201}, PathFlags: []string{"dashboard-id"}, RequireBody: true,
+	},
+	{
+		Path: []string{"dashboard", "add-widget"}, Handler: "dashboard-add-widget",
+		Summary: "【受控写】向自定义仪表盘添加图表卡片（需 --if-match）", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/custom-dashboards/{dashboard_id}/widgets/",
+		ResponseFmt: "any", ExpectedOK: []int{201}, PathFlags: []string{"dashboard-id"}, RequireBody: true,
+	},
+	{
+		Path: []string{"dashboard", "widget-data"}, Handler: "dashboard-widget-data",
+		Summary: "【受控写】查询自定义仪表盘卡片聚合数据", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/custom-dashboards/{dashboard_id}/widgets/{widget_id}/data/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, PathFlags: []string{"dashboard-id", "widget-id"},
+	},
+	{
+		Path: []string{"export", "work-items"}, Handler: "export-work-items",
+		Summary: "【受控写】发起工作项数据导出任务", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/export-issues/",
+		ResponseFmt: "any", ExpectedOK: []int{200, 201, 202}, RequireBody: true,
+	},
+	{
+		Path: []string{"export", "worklogs"}, Handler: "export-worklogs",
+		Summary: "【受控写】发起工时记录导出任务", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/issue-time-logs/exports/",
+		ResponseFmt: "any", ExpectedOK: []int{200, 201, 202}, RequireBody: true,
+	},
+
+	// S6.2: Automations, Recurrence & Webhooks
+	{
+		Path: []string{"automation", "list"}, Handler: "automation-list",
+		Summary: "列出批准项目的自动化规则（管理员）", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/automations/",
+		ResponseFmt: "array", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"automation", "get"}, Handler: "automation-get",
+		Summary: "读取指定自动化规则详情（管理员）", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/automations/{rule_id}/",
+		ResponseFmt: "object", ExpectedOK: []int{200}, PathFlags: []string{"rule-id"},
+	},
+	{
+		Path: []string{"automation", "create"}, Handler: "automation-create",
+		Summary: "【受控写】在批准项目新增自动化规则（管理员）", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/automations/",
+		ResponseFmt: "object", ExpectedOK: []int{201}, RequireBody: true,
+	},
+	{
+		Path: []string{"automation", "update"}, Handler: "automation-update",
+		Summary: "【受控写】更新项目自动化规则（管理员）", SideEffect: "write",
+		Method: http.MethodPatch, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/automations/{rule_id}/",
+		ResponseFmt: "object", ExpectedOK: []int{200}, PathFlags: []string{"rule-id"}, RequireBody: true,
+	},
+	{
+		Path: []string{"automation", "delete"}, Handler: "automation-delete",
+		Summary: "【受控写】删除项目自动化规则（管理员）", SideEffect: "write",
+		Method: http.MethodDelete, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/automations/{rule_id}/",
+		ResponseFmt: "void", ExpectedOK: []int{204}, PathFlags: []string{"rule-id"},
+	},
+	{
+		Path: []string{"automation", "list-runs"}, Handler: "automation-list-runs",
+		Summary: "查询自动化规则执行记录列表（管理员）", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/automations/{rule_id}/runs/",
+		ResponseFmt: "array", ExpectedOK: []int{200}, PathFlags: []string{"rule-id"},
+	},
+	{
+		Path: []string{"recurrence", "list"}, Handler: "recurrence-list",
+		Summary: "列出批准项目的重复工作项规则", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/recurring-work-items/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"recurrence", "get"}, Handler: "recurrence-get",
+		Summary: "读取指定工作项的重复周期设置", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/work-items/{work_item_id}/recurrence/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, PathFlags: []string{"work-item"},
+	},
+	{
+		Path: []string{"recurrence", "set"}, Handler: "recurrence-set",
+		Summary: "【受控写】设置工作项重复生成规则（无需 Beat）", SideEffect: "write",
+		Method: http.MethodPut, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/work-items/{work_item_id}/recurrence/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, PathFlags: []string{"work-item"}, RequireBody: true,
+	},
+	{
+		Path: []string{"webhook", "list"}, Handler: "webhook-list",
+		Summary: "列出工作区 Webhook 集成列表（管理员）", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/webhooks/",
+		ResponseFmt: "array", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"webhook", "get"}, Handler: "webhook-get",
+		Summary: "读取指定 Webhook 配置详情（管理员）", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/webhooks/{id}/",
+		ResponseFmt: "object", ExpectedOK: []int{200}, PathFlags: []string{"id"},
+	},
+	{
+		Path: []string{"webhook", "create"}, Handler: "webhook-create",
+		Summary: "【受控写】新增工作区 Webhook（管理员，测试默认建议 is_active=false）", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/webhooks/",
+		ResponseFmt: "object", ExpectedOK: []int{201}, RequireBody: true,
+	},
+	{
+		Path: []string{"webhook", "update"}, Handler: "webhook-update",
+		Summary: "【受控写】更新工作区 Webhook 配置（管理员）", SideEffect: "write",
+		Method: http.MethodPatch, Route: "/api/v1/workspaces/{workspace_slug}/webhooks/{id}/",
+		ResponseFmt: "object", ExpectedOK: []int{200}, PathFlags: []string{"id"}, RequireBody: true,
+	},
+	{
+		Path: []string{"webhook", "delete"}, Handler: "webhook-delete",
+		Summary: "【受控写】删除工作区 Webhook（管理员）", SideEffect: "write",
+		Method: http.MethodDelete, Route: "/api/v1/workspaces/{workspace_slug}/webhooks/{id}/",
+		ResponseFmt: "void", ExpectedOK: []int{204}, PathFlags: []string{"id"},
+	},
+	{
+		Path: []string{"webhook", "regenerate-secret"}, Handler: "webhook-regenerate-secret",
+		Summary: "【受控写】轮换 Webhook 签名密钥（管理员）", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/webhooks/{id}/regenerate/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, PathFlags: []string{"id"},
+	},
+	{
+		Path: []string{"webhook", "list-logs"}, Handler: "webhook-list-logs",
+		Summary: "查询 Webhook 投递日志记录（管理员）", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/webhook-logs/{webhook_id}/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, PathFlags: []string{"webhook-id"},
+	},
 }
 
 var s5CustomSpecs = []customSpec{
@@ -709,11 +944,13 @@ func buildCustomDescriptor(sp customSpec) spec.Command {
 			spec.Flag{Name: "dry-run", Type: "boolean", Binding: "/flags/dry-run", Description: "仅预览请求目标，不发送网络请求"},
 			spec.Flag{Name: "yes", Type: "boolean", Binding: "/flags/yes", Description: "显式确认执行受控写操作"},
 			spec.Flag{Name: "if-unmodified-since", Type: "string", Binding: "/flags/if-unmodified-since", Description: "乐观并发前置校验"},
+			spec.Flag{Name: "if-match", Type: "string", Binding: "/flags/if-match", Description: "并发版本匹配头（If-Match）"},
 		)
 		flagProps["body-file"] = map[string]any{"type": "string"}
 		flagProps["dry-run"] = map[string]any{"type": "boolean"}
 		flagProps["yes"] = map[string]any{"type": "boolean"}
 		flagProps["if-unmodified-since"] = map[string]any{"type": "string", "minLength": 1}
+		flagProps["if-match"] = map[string]any{"type": "string", "minLength": 1}
 	}
 	allFlags = append(allFlags, sp.BodyFlags...)
 
@@ -784,6 +1021,14 @@ func resolveCustomSegments(sp customSpec, flags map[string]any) []string {
 			out = append(out, flags["template-id"].(string))
 		case "{anchor}":
 			out = append(out, flags["anchor"].(string))
+		case "{dashboard_id}":
+			out = append(out, flags["dashboard-id"].(string))
+		case "{widget_id}":
+			out = append(out, flags["widget-id"].(string))
+		case "{rule_id}":
+			out = append(out, flags["rule-id"].(string))
+		case "{webhook_id}":
+			out = append(out, flags["webhook-id"].(string))
 		default:
 			out = append(out, part)
 		}

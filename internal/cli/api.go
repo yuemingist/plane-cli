@@ -76,6 +76,9 @@ func apiRequest(cmd *cobra.Command, method string, segments []string, query url.
 		return &output.Error{Code: "configuration_error", Message: "Could not initialize API transport or CA certificates", Command: commandName(cmd), Exit: 1}
 	}
 	client.EmptySuccessStatus, _ = strconv.Atoi(cmd.Annotations["empty_success_status"])
+	if cmd.Flags().Lookup("if-match") != nil && cmd.Flags().Changed("if-match") {
+		client.IfMatch, _ = cmd.Flags().GetString("if-match")
+	}
 	if mutation && localMode() {
 		if err := preflightControlledConcurrency(cmd, r, client, credential.Header, credential.Token, method, target); err != nil {
 			return err
