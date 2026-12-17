@@ -29,7 +29,8 @@ func run() int {
 	defer stop()
 	info, _ := debug.ReadBuildInfo()
 	buildVersion, buildCommit := buildIdentity(version, commit, info)
+	mode, origin := cli.LocalBuildMetadata()
 	return cli.Run(ctx, os.Args[1:], cli.Streams{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}, cli.Build{
-		Version: buildVersion, Commit: buildCommit, GoVersion: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH,
+		Version: buildVersion, Commit: buildCommit, GoVersion: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH, Mode: mode, Origin: origin,
 	})
 }

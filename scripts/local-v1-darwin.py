@@ -30,7 +30,8 @@ def launch(args, mock_port=None):
         if mock_port is not None:
             # No user-supplied address: the fixture is already listening here.
             profile += f'\n(allow network-outbound (remote ip "localhost:{mock_port}"))'
-            env.update(PLANE_CLI_LOCAL_BASE_URL=f'http://127.0.0.1:{mock_port}',
+            env.update(PLANE_CLI_TEST_LAUNCHER='1',
+                       PLANE_CLI_LOCAL_BASE_URL=f'http://127.0.0.1:{mock_port}',
                        PLANE_CLI_LOCAL_WORKSPACE='demo', PLANE_CLI_LOCAL_PROJECT=PROJECT,
                        PLANE_CLI_API_KEY='synthetic-not-a-credential')
         return subprocess.run(['/usr/bin/sandbox-exec', '-D', f'BIN={BINARY}', '-p', profile,
@@ -66,6 +67,7 @@ def smoke():
         if args == ['version']:
             data = json.loads(result.stdout)['data']
             assert (data['os'], data['arch']) == ('darwin', 'arm64')
+            assert data.get('mode') == 'local-v1-readonly' and data.get('origin') == 'yuemingist/plane-cli'
         elif args == ['commands']:
             data = json.loads(result.stdout)['data']
             assert all(d['versions'] == ['v1'] and d['side_effect'] in ('read', 'none') for d in data)

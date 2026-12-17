@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -228,5 +229,121 @@ func TestLocalV1Errors(t *testing.T) {
 				t.Fatal("unexpected retry or redirect")
 			}
 		})
+	}
+}
+
+func TestLocalV1DailyProfileAndRole(t *testing.T) {
+	var calls atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != projects || r.Header.Get("X-Api-Key") != canary {
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+		fmt.Fprint(w, `{"results":[{"id":"`+approved+`","name":"有数测试"}],"next_page_results":false}`)
+	}))
+	t.Cleanup(s.Close)
+
+	t.Setenv("PLANE_CLI_LOCAL", "1")
+	t.Setenv("PLANE_CLI_CONFIG_DIR", filepath.Join(t.TempDir(), "haveshu-cfg"))
+	t.Setenv("PLANE_CLI_API_KEY", canary)
+	c := workItemCatalog(t)
+
+	// Missing daily config fails closed with exit 1 and zero network calls.
+	localInvoke(t, c, []string{"project", "list"}, 1)
+	if calls.Load() != 0 {
+		t.Fatal("missing config triggered HTTP request")
+	}
+
+	// Reject cloud host when saving profile.
+	localInvoke(t, c, []string{"profile", "set", "bad", "--base-url", "https://app.plane.so", "--workspace", "demo", "--project", approved, "--role", "pm"}, 1)
+
+	// Reject v2 when saving profile.
+	localInvoke(t, c, []string{"profile", "set", "bad", "--api-version", "v2", "--base-url", s.URL, "--workspace", "demo", "--project", approved, "--role", "pm"}, 7)
+
+	// Save valid dev read-only profile.
+	out := localInvoke(t, c, []string{"profile", "set", "dev-pm", "--base-url", s.URL, "--workspace", "demo", "--project", approved, "--role", "pm", "--default"}, 0)
+	if !strings.Contains(out, `"credentials_in_file":false`) || strings.Contains(out, canary) {
+		t.Fatalf("unexpected profile set output: %s", out)
+	}
+
+	// Profile list and show work without exposing secrets.
+	listOut := localInvoke(t, c, []string{"profile", "list"}, 0)
+	if !strings.Contains(listOut, `"dev-pm"`) || strings.Contains(listOut, canary) {
+		t.Fatalf("unexpected profile list output: %s", listOut)
+	}
+	showOut := localInvoke(t, c, []string{"profile", "show"}, 0)
+	if !strings.Contains(showOut, `"role":"pm"`) || !strings.Contains(showOut, `"api_key_present":true`) || strings.Contains(showOut, canary) {
+		t.Fatalf("unexpected profile show output: %s", showOut)
+	}
+
+	// Same command works with default profile, and with --profile / --role before or after subcommand.
+	for _, args := range [][]string{
+		{"project", "list"},
+		{"--profile", "dev-pm", "--role", "pm", "project", "list"},
+		{"project", "list", "--profile", "dev-pm", "--role", "pm"},
+	} {
+		out := localInvoke(t, c, args, 0)
+		if !strings.Contains(out, "有数测试") {
+			t.Fatalf("%v failed: %s", args, out)
+		}
+	}
+	if calls.Load() != 3 {
+		t.Fatalf("expected 3 HTTP calls, got %d", calls.Load())
+	}
+
+	// Wrong role, wrong workspace, wrong base-url send zero requests.
+	for _, bad := range [][]string{
+		{"--role", "qa", "project", "list"},
+		{"project", "list", "--workspace", "other"},
+		{"project", "list", "--base-url", "https://app.plane.so"},
+		{"project", "list", "--profile", "missing"},
+	} {
+		localInvoke(t, c, bad, 1)
+	}
+	if calls.Load() != 3 {
+		t.Fatalf("wrong target/role triggered HTTP request: %d", calls.Load())
+	}
+
+	// Profile remove requires --yes.
+	localInvoke(t, c, []string{"profile", "remove", "dev-pm"}, 2)
+	localInvoke(t, c, []string{"profile", "remove", "dev-pm", "--yes"}, 0)
+	localInvoke(t, c, []string{"project", "list"}, 1)
+}
+
+func TestLocalV1TestLauncherIsolationAndRateLimit(t *testing.T) {
+	var calls atomic.Int32
+	c := localFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		if n == 1 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			fmt.Fprint(w, `{"error":"rate_limited"}`)
+			return
+		}
+		fmt.Fprint(w, `{"results":[{"id":"`+approved+`","name":"限流重试通过"}],"next_page_results":false}`)
+	})
+
+	// Mixing daily --profile with test launcher env is rejected.
+	localInvoke(t, c, []string{"--profile", "dev-pm", "project", "list"}, 1)
+	if calls.Load() != 0 {
+		t.Fatal("mixed test launcher and profile triggered HTTP request")
+	}
+
+	// --retry-on-429 retries once cleanly on read.
+	out := localInvoke(t, c, []string{"project", "list", "--retry-on-429"}, 0)
+	if calls.Load() != 2 || !strings.Contains(out, "限流重试通过") {
+		t.Fatalf("expected 2 calls and success, got calls=%d out=%s", calls.Load(), out)
+	}
+
+	// Help contains Chinese guidance and API v1 only without forbidden v2 mention.
+	code, helpOut, diag := invoke(t, c, []string{"work-item", "list", "--help"}, nil)
+	if code != 0 || diag != "" || !strings.Contains(helpOut, "本机只读模式") || !strings.Contains(helpOut, "API v1 only") || strings.Contains(helpOut, "v2") {
+		t.Fatalf("unexpected help output code=%d diag=%s out=%s", code, diag, helpOut)
+	}
+
+	mode, origin := LocalBuildMetadata()
+	if mode != "env-local-v1-readonly" || origin != "yuemingist/plane-cli" {
+		t.Fatalf("unexpected metadata mode=%q origin=%q", mode, origin)
 	}
 }
