@@ -116,7 +116,9 @@ func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]
 		if err != nil {
 			return nil, err
 		}
-		root.Short = "Plane CLI — local read-only API v1"
+		root.Short = "HaveShu Plane CLI（本机只读 v1 模式）— local read-only API v1"
+		root.PersistentFlags().String("profile", "", "指定日常只读 profile 名称（也可设 PLANE_CLI_PROFILE）")
+		root.PersistentFlags().String("role", "", "核对执行角色（owner/pm/product/tech/fe/be/qa/ops，也可设 PLANE_CLI_ROLE）")
 	}
 	root.CompletionOptions.DisableDefaultCmd = true
 	// Parser errors can contain private names and values. Use only command metadata.
@@ -171,6 +173,9 @@ func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]
 		},
 	}
 	for id, h := range connectionHandlers(out) {
+		handlers[id] = h
+	}
+	for id, h := range profileHandlers(out) {
 		handlers[id] = h
 	}
 	for id, h := range authHandlers(out) {
@@ -248,7 +253,7 @@ func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]
 		leaf := &cobra.Command{Use: d.Path[len(d.Path)-1], Short: d.Summary,
 			Long: d.Summary + "\n\nAvailability: " + strings.Join(versions, ", ") + "\nSide effects: " + d.SideEffect + "\nInput shape: plane-cli schema " + strings.Join(d.Path, " ") + "\nNext: plane-cli commands\nAPI version: flag > environment > connection > v2; use --api-version v1 for legacy APIs.", Example: strings.Join(d.Examples, "\n")}
 		if localMode() {
-			leaf.Long = d.Summary + "\n\nLocal read-only mode: API v1 only. Lists: --all requires --max-pages 1..10; current cycles cannot aggregate."
+			leaf.Long = d.Summary + "\n\n【本机只读模式】API v1 only（禁止云端或未授权目标，不写入业务数据）。\n- 分页：默认单页看 data.results 与 next_page_results；--all 须配合 --max-pages 1..10；cycle current 不分页。\n- 限流：429 默认直接报错退出码 5，可加 --retry-on-429 按 Retry-After 重试 1 次。\n- 鉴权：凭据仅来自运行时环境变量 PLANE_CLI_API_KEY，配置文件不存明文密钥。"
 		}
 		flags := make(map[string]spec.Flag)
 		for _, version := range versions {
@@ -265,15 +270,17 @@ func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]
 						}
 					}
 				}
-				switch f.Type {
-				case "string":
-					leaf.Flags().String(f.Name, "", usage)
-				case "boolean":
-					leaf.Flags().Bool(f.Name, false, usage)
-				case "integer":
-					leaf.Flags().String(f.Name, "", usage+"; `integer` value")
-				default:
-					return nil, errors.New("unsupported flag descriptor")
+				if root.PersistentFlags().Lookup(f.Name) == nil {
+					switch f.Type {
+					case "string":
+						leaf.Flags().String(f.Name, "", usage)
+					case "boolean":
+						leaf.Flags().Bool(f.Name, false, usage)
+					case "integer":
+						leaf.Flags().String(f.Name, "", usage+"; `integer` value")
+					default:
+						return nil, errors.New("unsupported flag descriptor")
+					}
 				}
 			}
 		}

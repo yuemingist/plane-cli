@@ -23,6 +23,17 @@ var localOnly string
 
 func localMode() bool { return localOnly == "1" || os.Getenv("PLANE_CLI_LOCAL") != "" }
 
+// LocalBuildMetadata distinguishes locked/local builds from upstream binaries in version output.
+func LocalBuildMetadata() (string, string) {
+	if localOnly == "1" {
+		return "local-v1-readonly", "yuemingist/plane-cli"
+	}
+	if os.Getenv("PLANE_CLI_LOCAL") != "" {
+		return "env-local-v1-readonly", "yuemingist/plane-cli"
+	}
+	return "", ""
+}
+
 func localVersionAllowed(args []string) bool {
 	if v := os.Getenv("PLANE_CLI_API_VERSION"); v != "" && v != "v1" {
 		return false
@@ -40,7 +51,9 @@ func localVersionAllowed(args []string) bool {
 
 func localAllowed(name string) bool {
 	switch name {
-	case "version", "commands", "schema", "project list", "work-item list", "work-item get", "work-item search", "work-item-comment list", "cycle list", "module list":
+	case "version", "commands", "schema",
+		"profile list", "profile show", "profile set", "profile use", "profile remove",
+		"project list", "work-item list", "work-item get", "work-item search", "work-item-comment list", "cycle list", "module list":
 		return true
 	}
 	return false
@@ -71,7 +84,9 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 			continue
 		}
 		if name == "work-item list" {
-			d.Summary = "List work items in the approved project (--scope project)"
+			d.Summary = "列出批准项目的工作项（--scope project，仅只读）"
+		} else {
+			d.Summary = localChineseSummary(name, d.Summary)
 		}
 		v, ok := d.Versions["v1"]
 		if !ok || (!d.Local && (v.Method != "GET" || d.SideEffect != "read")) {
@@ -90,34 +105,76 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 			field := properties[binding[2]].(map[string]any)
 			switch f.Name {
 			case "api-version":
-				f.Description = "API v1 only"
+				f.Description = "仅支持 API v1（API v1 only）"
 				field["const"] = "v1"
 				delete(field, "enum")
-			case "workspace", "project", "base-url", "scope", "id", "work-item", "output", "timeout", "request-timeout", "dry-run", "cursor", "all", "per-page":
+			case "workspace":
+				f.Description = "工作区 slug（须与当前批准配置一致）"
+			case "project":
+				f.Description = "项目 UUID（须与当前批准配置一致）"
+			case "base-url":
+				f.Description = "实例根地址（须与当前批准配置一致）"
+			case "scope":
+				f.Description = "读取范围（仅支持 project）"
+			case "id":
+				f.Description = "目标工作项 UUID"
+			case "work-item":
+				f.Description = "工作项 UUID"
+			case "output":
+				f.Description = "输出格式（json 或 table）"
+			case "timeout":
+				f.Description = "命令总超时（如 30s、5m）"
+			case "request-timeout":
+				f.Description = "单次 HTTP 请求超时（如 10s、30s）"
+			case "dry-run":
+				f.Description = "仅预览请求目标，不发送网络请求"
+			case "cursor":
+				f.Description = "分页游标（以上一页 next_cursor 继续）"
+			case "all":
+				f.Description = "自动聚合多页（须配合 --max-pages 1..10）"
+			case "per-page":
+				f.Description = "每页返回条数"
+			case "retry-on-429":
+				f.Description = "遇到 429 限流时按 Retry-After 退避重试 1 次（仅只读）"
 			case "max-pages":
-				f.Description = "Required with --all (1..10)"
+				f.Description = "配合 --all 的最大页数（1..10）"
 				field["maximum"] = 10
 			case "cycle-view":
-				f.Description = "current only (no pagination)"
+				f.Description = "周期视图筛选（仅支持 current，不分页）"
 				field["const"] = "current"
 			case "search", "workspace-search", "project-id", "limit":
 				f.Required = true
 				group["required"] = []string{"search", "workspace_search", "project_id", "limit"}
 				switch f.Name {
 				case "workspace-search":
-					f.Description = "Must be false"
+					f.Description = "必须为 false（禁止跨项目检索）"
 					field["const"] = "false"
 				case "limit":
-					f.Description = "Search limit (1..100)"
+					f.Description = "检索条数上限（1..100）"
 					field["minimum"], field["maximum"] = 1, 100
 				case "search":
+					f.Description = "非空检索关键词（匹配标题/编号/项目标识）"
 					field["minLength"] = 1
+				case "project-id":
+					f.Description = "批准的项目 UUID（须与当前配置一致）"
 				}
 			default:
 				delete(properties, binding[2])
 				continue
 			}
 			flags = append(flags, f)
+		}
+		if !d.Local {
+			if flagsGroup, ok := props["flags"].(map[string]any); ok {
+				if flagProps, ok := flagsGroup["properties"].(map[string]any); ok {
+					flagProps["profile"] = map[string]any{"type": "string", "minLength": 1}
+					flagProps["role"] = map[string]any{"type": "string", "enum": []string{"owner", "pm", "product", "tech", "fe", "be", "qa", "ops"}}
+					flags = append(flags,
+						spec.Flag{Name: "profile", Type: "string", Binding: "/flags/profile", Description: "指定日常只读 profile 名称"},
+						spec.Flag{Name: "role", Type: "string", Binding: "/flags/role", Description: "核对当前执行角色（owner/pm/product/tech/fe/be/qa/ops）"},
+					)
+				}
+			}
 		}
 		raw, err := json.Marshal(schema)
 		if err != nil {
@@ -128,17 +185,45 @@ func localCatalog(c spec.Catalog) (spec.Catalog, error) {
 		d.Versions = map[string]spec.Variant{"v1": v}
 		result.Commands = append(result.Commands, d)
 	}
+	result.Commands = append(result.Commands, localProfileCommands()...)
 	return result, nil
+}
+
+func localChineseSummary(name, fallback string) string {
+	switch name {
+	case "version":
+		return "输出结构化版本与来源元数据"
+	case "commands":
+		return "列出本机只读模式允许的命令目录"
+	case "schema":
+		return "查看指定命令的离线输入输出结构"
+	case "project list":
+		return "列出当前工作区内可见项目"
+	case "work-item get":
+		return "按 UUID 读取批准项目中的单条工作项详情"
+	case "work-item search":
+		return "按关键词或整数编号检索批准项目工作项"
+	case "work-item-comment list":
+		return "列出批准项目中指定工作项的评论列表"
+	case "cycle list":
+		return "列出批准项目的周期列表（current 仅返回数组）"
+	case "module list":
+		return "列出批准项目的模块列表"
+	default:
+		return fallback
+	}
 }
 
 var itemID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target string, body []byte) error {
-	denied := usageError(cmd, "Request outside approved local v1 read scope")
+	denied := usageError(cmd, "请求超出批准的本机只读 v1 范围，已拦截且未发送网络请求")
 	u, err := url.Parse(target)
-	if err != nil || method != "GET" || len(body) != 0 || u.Scheme+"://"+u.Host != r.BaseURL || u.User != nil || u.Fragment != "" {
+	baseU, baseErr := url.Parse(r.BaseURL)
+	if err != nil || baseErr != nil || method != "GET" || len(body) != 0 || u.Scheme != baseU.Scheme || u.Host != baseU.Host || u.User != nil || u.Fragment != "" {
 		return denied
 	}
+	basePrefix := strings.TrimRight(baseU.EscapedPath(), "/")
 	q := u.Query()
 	w := "/api/v1/workspaces/" + r.Workspace + "/"
 	p := w + "projects/" + r.Project + "/"
@@ -188,7 +273,7 @@ func checkLocalRequest(cmd *cobra.Command, r config.Resolved, method, target str
 	default:
 		return denied
 	}
-	if u.EscapedPath() != path {
+	if u.EscapedPath() != basePrefix+path {
 		return denied
 	}
 	for key, values := range q {

@@ -16,8 +16,16 @@ if [ "${1:-}" = prepare ]; then
     -v "$PWD/go.mod:/src/go.mod:ro" -v "$PWD/go.sum:/src/go.sum:ro" -v "$PWD/.bin/mod:/go/pkg/mod" -w /src "$image" \
     sh -ec 'go mod download; go mod verify' </dev/null
 fi
+commit=unknown
+if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  head_sha=$(git rev-parse HEAD 2>/dev/null || true)
+  case "$head_sha" in
+    *[!0-9a-fA-F]*|'') ;;
+    *) commit="$head_sha" ;;
+  esac
+fi
 exec docker run --rm --pull=never --network none --cap-drop ALL --security-opt no-new-privileges \
-  -e GOTOOLCHAIN=local -e GOPROXY=off -e HOME=/tmp/home -e GOCACHE=/cache \
+  -e GOTOOLCHAIN=local -e GOPROXY=off -e HOME=/tmp/home -e GOCACHE=/cache -e PLANE_CLI_COMMIT="$commit" \
   -v "$PWD:/src:ro" -v "$PWD/.bin/mod:/go/pkg/mod:ro" -v "$PWD/.bin/cache:/cache" -v "$PWD/.bin/out:/out" \
   -w /src "$image" sh -ec '
     mkdir -m 700 /tmp/home
@@ -28,9 +36,9 @@ exec docker run --rm --pull=never --network none --cap-drop ALL --security-opt n
           export GOOS=darwin GOARCH=arm64 CGO_ENABLED=0
           target=/out/plane-cli-darwin-arm64
         fi
-        go build -mod=readonly -ldflags "-X github.com/foae/plane-cli/v2/internal/cli.localOnly=1" -o "$target" ./cmd/plane-cli ;;
+        go build -mod=readonly -ldflags "-X github.com/foae/plane-cli/v2/internal/cli.localOnly=1 -X main.commit=$PLANE_CLI_COMMIT" -o "$target" ./cmd/plane-cli ;;
       test) go test -mod=readonly -count=1 -timeout=20m ./... ;;
       focused) go test -mod=readonly -count=1 -run "^TestLocalV1" -v ./internal/cli ;;
-      run) shift; export PLANE_CLI_LOCAL_BASE_URL=http://127.0.0.1:8000 PLANE_CLI_LOCAL_WORKSPACE=demo PLANE_CLI_LOCAL_PROJECT=11111111-1111-4111-8111-111111111111; exec /out/plane-cli "$@" ;;
+      run) shift; export PLANE_CLI_TEST_LAUNCHER=1 PLANE_CLI_LOCAL_BASE_URL=http://127.0.0.1:8000 PLANE_CLI_LOCAL_WORKSPACE=demo PLANE_CLI_LOCAL_PROJECT=11111111-1111-4111-8111-111111111111; exec /out/plane-cli "$@" ;;
       *) echo "expected prepare/build/darwin/test/focused/run/native/native-test" >&2; exit 2 ;;
     esac' sh "$@" </dev/null

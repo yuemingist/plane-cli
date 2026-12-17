@@ -26,7 +26,7 @@ func localError(cmd *cobra.Command, err error) error {
 }
 func settingFlags(cmd *cobra.Command) map[string]string {
 	values := map[string]string{}
-	for _, name := range []string{"connection", "base-url", "api-version", "workspace", "project", "auth-mode", "credential-backend", "timeout", "request-timeout", "ca-file"} {
+	for _, name := range []string{"connection", "profile", "role", "base-url", "api-version", "workspace", "project", "auth-mode", "credential-backend", "timeout", "request-timeout", "ca-file"} {
 		if cmd.Flags().Lookup(name) != nil && cmd.Flags().Changed(name) {
 			values[name], _ = cmd.Flags().GetString(name)
 		}
@@ -234,8 +234,21 @@ func settingsError(cmd *cobra.Command, err error) error {
 func effectiveSettings(cmd *cobra.Command) (config.Resolved, error) {
 	flags := settingFlags(cmd)
 	if localMode() {
-		r, err := config.ResolveLocal(flags, os.Getenv)
+		if config.TestLauncherActive(os.Getenv) {
+			if flags["profile"] != "" || os.Getenv("PLANE_CLI_PROFILE") != "" {
+				return config.Resolved{}, settingsError(cmd, errors.New("测试启动器模式下禁止混用日常 profile"))
+			}
+			r, err := config.ResolveLocal(flags, os.Getenv)
+			if err != nil {
+				return r, settingsError(cmd, err)
+			}
+			return r, nil
+		}
+		r, _, _, err := config.ResolveDailyProfile(flags, os.Getenv)
 		if err != nil {
+			if errors.Is(err, config.ErrUnsupportedProfileVersion) {
+				return r, &output.Error{Code: "unsupported_version", Message: err.Error(), Command: commandName(cmd), Exit: 7}
+			}
 			return r, settingsError(cmd, err)
 		}
 		return r, nil

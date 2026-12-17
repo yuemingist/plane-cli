@@ -7,4 +7,6 @@ type Build struct {
 	GoVersion string `json:"go_version"`
 	OS        string `json:"os"`
 	Arch      string `json:"arch"`
+	Mode      string `json:"mode,omitempty"`
+	Origin    string `json:"origin,omitempty"`
 }
