@@ -89,7 +89,7 @@ func requiredFlagHints(d spec.Command, versions []string) []string {
 	var required []string
 	for _, f := range d.Versions[versions[0]].Flags {
 		// These inputs can come from settings instead of explicit flags.
-		if !f.Required || (!d.Local && (f.Name == "workspace" || f.Name == "project" || f.Name == "api-version")) {
+		if !f.Required || f.Default != "" || (!d.Local && (f.Name == "workspace" || f.Name == "project" || f.Name == "api-version")) {
 			continue
 		}
 		alwaysRequired := true
@@ -108,21 +108,15 @@ func requiredFlagHints(d spec.Command, versions []string) []string {
 	return required
 }
 
-func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]handler) (*cobra.Command, error) {
+func newRoot(catalog spec.Catalog, plan *LocalPlan, build Build, out io.Writer, extra map[string]handler) (*cobra.Command, error) {
 	root := &cobra.Command{Use: "plane-cli", Short: "Plane CLI — offline command discovery", SilenceErrors: true, SilenceUsage: true}
-	if localMode() {
-		var err error
-		catalog, err = localCatalog(catalog)
-		if err != nil {
-			return nil, err
-		}
+	if plan != nil {
+		catalog = plan.Catalog
 		root.Short = "HaveShu Plane CLI（本机只读 v1 模式）— local read-only API v1"
 		root.PersistentFlags().String("profile", "", "指定日常配置 profile 名称（也可设 PLANE_CLI_PROFILE）")
 		root.PersistentFlags().String("role", "", "核对执行角色（owner/pm/product/tech/fe/be/qa/ops，也可设 PLANE_CLI_ROLE）")
 		if localWriteCapable() {
 			root.Short = "HaveShu Plane CLI（本机受控读写 v1 模式）— local controlled API v1"
-			root.PersistentFlags().String("if-unmodified-since", "", "并发控制：期望目标资源当前的 updated_at 时间戳")
-			root.PersistentFlags().Bool("allow-high-impact", false, "高影响/不可逆操作二道确认：仅在已获明哥/人工审批后使用（需配合 --yes）")
 		}
 	}
 	root.CompletionOptions.DisableDefaultCmd = true
@@ -166,9 +160,10 @@ func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]
 		"version": func(cmd *cobra.Command, _ []string, _ map[string]any) error {
 			return output.Success(out, commandName(cmd), build)
 		},
-		"commands":     commandsHandler(catalog, out),
-		"schema":       schemaHandler(catalog, out),
-		"update-check": updateCheckHandler(build, out, nil),
+		"commands":       commandsHandler(catalog, plan, out),
+		"schema":         schemaHandler(catalog, plan, out),
+		"profile-doctor": doctorHandler(build, out),
+		"update-check":   updateCheckHandler(build, out, nil),
 		"user-me": func(cmd *cobra.Command, _ []string, _ map[string]any) error {
 			version, err := effectiveAPIVersion(cmd)
 			if err != nil {
@@ -228,6 +223,9 @@ func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]
 		for id, h := range localCustomHandlers() {
 			handlers[id] = h
 		}
+		for id, h := range skillHandlers(build, out) {
+			handlers[id] = h
+		}
 	}
 	for _, descriptor := range catalog.Commands {
 		d := descriptor
@@ -263,7 +261,7 @@ func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]
 		leaf := &cobra.Command{Use: d.Path[len(d.Path)-1], Short: d.Summary,
 			Long: d.Summary + "\n\nAvailability: " + strings.Join(versions, ", ") + "\nSide effects: " + d.SideEffect + "\nInput shape: plane-cli schema " + strings.Join(d.Path, " ") + "\nNext: plane-cli commands\nAPI version: flag > environment > connection > v2; use --api-version v1 for legacy APIs.", Example: strings.Join(d.Examples, "\n")}
 		if localMode() {
-			leaf.Long = d.Summary + "\n\n【本机只读模式】API v1 only（禁止云端或未授权目标，不写入业务数据）。\n- 分页：默认单页看 data.results 与 next_page_results；--all 须配合 --max-pages 1..10；cycle current 不分页。\n- 限流：429 默认直接报错退出码 5，可加 --retry-on-429 按 Retry-After 重试 1 次。\n- 鉴权：凭据仅来自运行时环境变量 PLANE_CLI_API_KEY，配置文件不存明文密钥。"
+			leaf.Long = localHelp(d, plan.operations[strings.Join(d.Path, " ")])
 		}
 		flags := make(map[string]spec.Flag)
 		for _, version := range versions {
@@ -275,7 +273,7 @@ func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]
 				usage := f.Description
 				for _, v := range versions {
 					for _, vf := range d.Versions[v].Flags {
-						if vf.Name == f.Name && vf.Required {
+						if vf.Name == f.Name && vf.Required && vf.DefaultFrom == "" && vf.Default == "" {
 							usage += " (required in " + v + ")"
 						}
 					}
@@ -283,7 +281,7 @@ func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]
 				if root.PersistentFlags().Lookup(f.Name) == nil {
 					switch f.Type {
 					case "string":
-						leaf.Flags().String(f.Name, "", usage)
+						leaf.Flags().String(f.Name, f.Default, usage)
 					case "boolean":
 						leaf.Flags().Bool(f.Name, false, usage)
 					case "integer":
@@ -301,8 +299,12 @@ func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]
 			if err := cmd.Context().Err(); err != nil {
 				return err
 			}
+			plan.attach(cmd)
 			version := "v2"
 			if localMode() {
+				if err := checkExclusive(cmd, d.Versions["v1"].Flags); err != nil {
+					return err
+				}
 				version = "v1"
 			}
 			if !d.Local {
@@ -365,6 +367,9 @@ func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]
 			allowed := make(map[string]spec.Flag)
 			for _, f := range variant.Flags {
 				allowed[f.Name] = f
+				if f.Name == "scope" && f.Default != "" {
+					defaults[f.Name] = f.Default
+				}
 				if f.Required && !cmd.Flags().Changed(f.Name) && defaults[f.Name] == "" && (d.Local || f.Name != "api-version") {
 					return usageError(cmd, "Missing required flag --"+f.Name)
 				}
@@ -403,12 +408,20 @@ func newRoot(catalog spec.Catalog, build Build, out io.Writer, extra map[string]
 					}
 					value = json.Number(s)
 				}
-				if err := bind(input, f.Binding, value); err != nil {
+				if err := bind(input, f.Binding, encodeLocalFlag(f, value)); err != nil {
 					return err
 				}
 			}
 			if !d.Local {
 				if err := prepareResourceBody(cmd, input, variant.Flags); err != nil {
+					return err
+				}
+			}
+			if plan != nil {
+				if err := localProfileModeGuard(cmd); err != nil {
+					return err
+				}
+				if err := normalizeLocalBody(cmd, input); err != nil {
 					return err
 				}
 			}

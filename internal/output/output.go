@@ -18,21 +18,23 @@ type PaginationProgress struct {
 }
 
 type Error struct {
-	Code              string              `json:"code"`
-	Message           string              `json:"message"`
-	Command           string              `json:"command"`
-	Exit              int                 `json:"-"`
-	APIVersion        string              `json:"api_version,omitempty"`
-	HTTPStatus        int                 `json:"http_status,omitempty"`
-	UpstreamCode      string              `json:"upstream_code,omitempty"`
-	RetryAfterSeconds *int                `json:"retry_after_seconds,omitempty"`
-	OutcomeUnknown    bool                `json:"outcome_unknown,omitempty"`
-	RemoteChanged     bool                `json:"remote_changed,omitempty"`
-	SecretDelivered   *bool               `json:"secret_delivered,omitempty"`
-	AssetID           string              `json:"asset_id,omitempty"`
-	Phase             string              `json:"phase,omitempty"`
-	Recovery          string              `json:"recovery,omitempty"`
-	Progress          *PaginationProgress `json:"progress,omitempty"`
+	Code              string `json:"code"`
+	Message           string `json:"message"`
+	Command           string `json:"command"`
+	Exit              int    `json:"-"`
+	APIVersion        string `json:"api_version,omitempty"`
+	HTTPStatus        int    `json:"http_status,omitempty"`
+	UpstreamCode      string `json:"upstream_code,omitempty"`
+	RetryAfterSeconds *int   `json:"retry_after_seconds,omitempty"`
+	OutcomeUnknown    bool   `json:"outcome_unknown,omitempty"`
+	RemoteChanged     bool   `json:"remote_changed,omitempty"`
+	SecretDelivered   *bool  `json:"secret_delivered,omitempty"`
+	AssetID           string `json:"asset_id,omitempty"`
+	Phase             string `json:"phase,omitempty"`
+	Recovery          string `json:"recovery,omitempty"`
+	// Checks is populated only by local profile diagnostics with redacted summaries.
+	Checks   json.RawMessage     `json:"diagnostics,omitempty"`
+	Progress *PaginationProgress `json:"progress,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Message }

@@ -20,6 +20,9 @@ func profileHandlers(out io.Writer) map[string]handler {
 			if err != nil {
 				return settingsError(cmd, err)
 			}
+			if format, _ := cmd.Flags().GetString("output"); format == "table" {
+				return profileTable(cmd, out, f)
+			}
 			return output.Success(out, commandName(cmd), map[string]any{
 				"config_file":          path,
 				"default_profile":      f.DefaultProfile,
@@ -180,14 +183,31 @@ func profileHandlers(out io.Writer) map[string]handler {
 	}
 }
 
+func localProfileModeGuard(cmd *cobra.Command) error {
+	if !localMode() || localWriteCapable() || commandName(cmd) != "profile set" {
+		return nil
+	}
+	if mode, _ := cmd.Flags().GetString("mode"); strings.TrimSpace(mode) == "controlled-write" {
+		return &output.Error{Code: "operation_unavailable", Message: config.ErrControlledModeDisabled.Error(), Command: "profile set", Exit: 7}
+	}
+	return nil
+}
+
 func localProfileCommands() []spec.Command {
 	apiFlag := spec.Flag{Name: "api-version", Type: "string", Binding: "/flags/api-version", Description: "仅支持 API v1（API v1 only）"}
-	profileFlag := spec.Flag{Name: "profile", Type: "string", Binding: "/flags/profile", Description: "指定日常只读 profile 名称"}
+	profileFlag := spec.Flag{Name: "profile", Type: "string", Binding: "/flags/profile", Description: "指定日常 profile 名称"}
+	modeDesc := "权限模式（默认 read-only；controlled-write 仅限受控写产物）"
+	modeEnum := `"read-only","controlled-write"`
+	if !localWriteCapable() {
+		modeDesc = "权限模式（仅支持 read-only）"
+		modeEnum = `"read-only"`
+	}
 	return []spec.Command{
+		doctorDescriptor(apiFlag, profileFlag),
 		{
 			Path:       []string{"profile", "list"},
 			Handler:    "profile-list",
-			Summary:    "列出日常非敏感只读配置（不含密钥）",
+			Summary:    "列出日常非敏感配置（不含密钥）",
 			Local:      true,
 			SideEffect: "none",
 			Versions: map[string]spec.Variant{
@@ -213,7 +233,7 @@ func localProfileCommands() []spec.Command {
 		{
 			Path:       []string{"profile", "set"},
 			Handler:    "profile-set",
-			Summary:    "保存或更新日常非敏感只读配置（开发只读，禁云端与密钥）",
+			Summary:    "保存或更新日常配置（" + localModeLabel() + "，禁云端与密钥）",
 			Local:      true,
 			SideEffect: "none",
 			Versions: map[string]spec.Variant{
@@ -226,17 +246,17 @@ func localProfileCommands() []spec.Command {
 						{Name: "role", Type: "string", Required: true, Binding: "/flags/role", Description: "绑定角色（owner/pm/product/tech/fe/be/qa/ops）"},
 						{Name: "environment", Type: "string", Binding: "/flags/environment", Description: "环境标识（默认 dev；使用 prod/production 须同时传 --allow-prod，禁 cloud）"},
 						{Name: "allow-prod", Type: "boolean", Binding: "/flags/allow-prod", Description: "显式授权配置自有体验生产环境（仍严禁 *.plane.so）"},
-						{Name: "mode", Type: "string", Binding: "/flags/mode", Description: "权限模式（默认 read-only；controlled-write 仅限受控写产物）"},
+						{Name: "mode", Type: "string", Binding: "/flags/mode", Description: modeDesc},
 						{Name: "default", Type: "boolean", Binding: "/flags/default", Description: "设为默认日常 profile"},
 					},
-					Schema: json.RawMessage(`{"type":"object","properties":{"arguments":{"type":"array","items":{"type":"string","minLength":1},"minItems":1,"maxItems":1},"flags":{"type":"object","properties":{"api-version":{"type":"string","const":"v1"},"base-url":{"type":"string","minLength":1},"workspace":{"type":"string","minLength":1},"project":{"type":"string","minLength":36},"role":{"type":"string","enum":["owner","pm","product","tech","fe","be","qa","ops"]},"environment":{"type":"string","minLength":1},"allow-prod":{"type":"boolean"},"mode":{"type":"string","enum":["read-only","controlled-write"]},"default":{"type":"boolean"}},"required":["base-url","workspace","project","role"],"additionalProperties":false}},"required":["arguments","flags"],"additionalProperties":false}`),
+					Schema: json.RawMessage(`{"type":"object","properties":{"arguments":{"type":"array","items":{"type":"string","minLength":1},"minItems":1,"maxItems":1},"flags":{"type":"object","properties":{"api-version":{"type":"string","const":"v1"},"base-url":{"type":"string","minLength":1},"workspace":{"type":"string","minLength":1},"project":{"type":"string","minLength":36},"role":{"type":"string","enum":["owner","pm","product","tech","fe","be","qa","ops"]},"environment":{"type":"string","minLength":1},"allow-prod":{"type":"boolean"},"mode":{"type":"string","enum":[` + modeEnum + `]},"default":{"type":"boolean"}},"required":["base-url","workspace","project","role"],"additionalProperties":false}},"required":["arguments","flags"],"additionalProperties":false}`),
 				},
 			},
 		},
 		{
 			Path:       []string{"profile", "use"},
 			Handler:    "profile-use",
-			Summary:    "切换默认日常只读 profile",
+			Summary:    "切换默认日常 profile",
 			Local:      true,
 			SideEffect: "none",
 			Versions: map[string]spec.Variant{

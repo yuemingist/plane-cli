@@ -42,7 +42,7 @@ func localFixture(t *testing.T, handler http.HandlerFunc) spec.Catalog {
 	t.Setenv("PLANE_CLI_LOCAL_PROJECT", approved)
 	t.Setenv("PLANE_CLI_LOCAL_BASE_URL", s.URL)
 	t.Setenv("PLANE_CLI_API_KEY", canary)
-	t.Setenv("PLANE_CLI_CONFIG_DIR", t.TempDir())
+	t.Setenv("PLANE_CLI_CONFIG_DIR", privateTempDir(t))
 	return workItemCatalog(t)
 }
 
@@ -246,7 +246,7 @@ func TestLocalV1DailyProfileAndRole(t *testing.T) {
 	t.Cleanup(s.Close)
 
 	t.Setenv("PLANE_CLI_LOCAL", "1")
-	t.Setenv("PLANE_CLI_CONFIG_DIR", filepath.Join(t.TempDir(), "haveshu-cfg"))
+	t.Setenv("PLANE_CLI_CONFIG_DIR", filepath.Join(privateTempDir(t), "haveshu-cfg"))
 	t.Setenv("PLANE_CLI_API_KEY", canary)
 	c := workItemCatalog(t)
 
@@ -445,7 +445,7 @@ func TestLocalV1ProfileAggregateAllPages(t *testing.T) {
 	t.Cleanup(s.Close)
 
 	t.Setenv("PLANE_CLI_LOCAL", "1")
-	t.Setenv("PLANE_CLI_CONFIG_DIR", filepath.Join(t.TempDir(), "haveshu-cfg"))
+	t.Setenv("PLANE_CLI_CONFIG_DIR", filepath.Join(privateTempDir(t), "haveshu-cfg"))
 	t.Setenv("PLANE_CLI_API_KEY", canary)
 	c := workItemCatalog(t)
 	localInvoke(t, c, []string{"profile", "set", "dev-pm", "--base-url", s.URL, "--workspace", "demo", "--project", approved, "--role", "pm", "--default"}, 0)
@@ -461,7 +461,7 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 	// 1. Strict read-only mode refuses controlled-write profile creation & writes.
 	t.Run("readonly-refuses-controlled-profile", func(t *testing.T) {
 		t.Setenv("PLANE_CLI_LOCAL", "1")
-		t.Setenv("PLANE_CLI_CONFIG_DIR", filepath.Join(t.TempDir(), "ro-cfg"))
+		t.Setenv("PLANE_CLI_CONFIG_DIR", filepath.Join(privateTempDir(t), "ro-cfg"))
 		c := workItemCatalog(t)
 		localInvoke(t, c, []string{"profile", "set", "bad-rw", "--base-url", "http://127.0.0.1:8000", "--workspace", "demo", "--project", approved, "--role", "pm", "--mode", "controlled-write"}, 7)
 	})
@@ -510,7 +510,7 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 		}))
 		t.Cleanup(s.Close)
 
-		cfgDir := filepath.Join(t.TempDir(), "rw-cfg")
+		cfgDir := filepath.Join(privateTempDir(t), "rw-cfg")
 		t.Setenv("PLANE_CLI_LOCAL", "rw")
 		t.Setenv("PLANE_CLI_CONFIG_DIR", cfgDir)
 		t.Setenv("PLANE_CLI_API_KEY", canary)
@@ -626,7 +626,7 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 		}))
 		t.Cleanup(s.Close)
 
-		cfgDir := filepath.Join(t.TempDir(), "s3-cfg")
+		cfgDir := filepath.Join(privateTempDir(t), "s3-cfg")
 		t.Setenv("PLANE_CLI_LOCAL", "rw")
 		t.Setenv("PLANE_CLI_CONFIG_DIR", cfgDir)
 		t.Setenv("PLANE_CLI_API_KEY", canary)
@@ -704,10 +704,13 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 				fmt.Fprint(w, `[]`)
 			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/issue-property-values/"):
 				fmt.Fprint(w, `[]`)
-			case r.Method == "POST" && (strings.HasSuffix(r.URL.Path, "/bulk-copy/") ||
-				strings.HasSuffix(r.URL.Path, "/bulk-transfer/") ||
-				strings.HasSuffix(r.URL.Path, "/bulk-edit/") ||
-				strings.HasSuffix(r.URL.Path, "/vote/")):
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/bulk-copy/"):
+				fmt.Fprintf(w, `{"created":[{"source_id":"%s","new_issue_id":"%s","sequence_id":42}],"failed":[]}`, item, id3)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/bulk-transfer/"):
+				fmt.Fprint(w, `{"transferred":1,"failed":[]}`)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/bulk-edit/"):
+				fmt.Fprint(w, `{"updated":1,"failed":[]}`)
+			case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/vote/"):
 				fmt.Fprint(w, `{"ok":true}`)
 			case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/branch-name/"):
 				fmt.Fprintf(w, `{"id":"%s","project_id":"%s","branch_name":"clia-1"}`, item, approved)
@@ -721,7 +724,7 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 		}))
 		t.Cleanup(s.Close)
 
-		cfgDir := filepath.Join(t.TempDir(), "s4-cfg")
+		cfgDir := filepath.Join(privateTempDir(t), "s4-cfg")
 		t.Setenv("PLANE_CLI_LOCAL", "rw")
 		t.Setenv("PLANE_CLI_CONFIG_DIR", cfgDir)
 		t.Setenv("PLANE_CLI_API_KEY", canary)
@@ -749,6 +752,8 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 		_ = os.WriteFile(bindFile, []byte(`{"property_ids":["`+id3+`"]}`), 0o600)
 		_ = os.WriteFile(valsFile, []byte(`{"values":{"`+id3+`":"prod"}}`), 0o600)
 		_ = os.WriteFile(bulkFile, []byte(`{"issue_ids":["`+item+`"],"fields":{"priority":"high"}}`), 0o600)
+		copyFile := filepath.Join(tmp, "copy.json")
+		_ = os.WriteFile(copyFile, []byte(`{"issue_ids":["`+item+`"]}`), 0o600)
 		_ = os.WriteFile(voteFile, []byte(`{"vote":1}`), 0o600)
 		_ = os.WriteFile(slaFile, []byte(`{"enabled":true,"targets":{}}`), 0o600)
 
@@ -768,7 +773,7 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 			{"work-item", "set-property-values", "--work-item", item, "--body-file", valsFile, "--yes"},
 			{"work-item", "list", "--scope", "project", "--blocked-by", item},
 			{"work-item", "bulk-edit", "--body-file", bulkFile, "--yes", "--allow-high-impact"},
-			{"work-item", "bulk-copy", "--body-file", bulkFile, "--yes", "--allow-high-impact"},
+			{"work-item", "bulk-copy", "--body-file", copyFile, "--yes", "--allow-high-impact"},
 			{"work-item", "vote", "--work-item", item, "--body-file", voteFile, "--yes"},
 			{"work-item", "branch-name", "--work-item", item},
 			{"project", "overview"},
@@ -821,7 +826,7 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 		}))
 		t.Cleanup(s.Close)
 
-		cfgDir := filepath.Join(t.TempDir(), "s5-cfg")
+		cfgDir := filepath.Join(privateTempDir(t), "s5-cfg")
 		t.Setenv("PLANE_CLI_LOCAL", "rw")
 		t.Setenv("PLANE_CLI_CONFIG_DIR", cfgDir)
 		t.Setenv("PLANE_CLI_API_KEY", canary)
@@ -837,9 +842,9 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 		remFile := filepath.Join(tmp, "r.json")
 		_ = os.WriteFile(viewFile, []byte(`{"name":"V1","access":1,"filters":{}}`), 0o600)
 		_ = os.WriteFile(memFile, []byte(`{"member_ids":["`+id3+`"]}`), 0o600)
-		_ = os.WriteFile(tplFile, []byte(`{"name":"Tpl1","page_title":"Page1"}`), 0o600)
+		_ = os.WriteFile(tplFile, []byte(`{"name":"Tpl1","page_title":"Page1","description_html":"<p>Template</p>"}`), 0o600)
 		_ = os.WriteFile(instFile, []byte(`{"project_id":"`+approved+`"}`), 0o600)
-		_ = os.WriteFile(prefFile, []byte(`{"email_notification":false}`), 0o600)
+		_ = os.WriteFile(prefFile, []byte(`{"due_date_reminder_email":false}`), 0o600)
 		_ = os.WriteFile(remFile, []byte(`{"enabled":true,"lead_days":3}`), 0o600)
 
 		for _, args := range [][]string{
@@ -854,7 +859,7 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 			{"page-template", "create", "--body-file", tplFile, "--yes"},
 			{"page-template", "instantiate", "--template-id", id3, "--body-file", instFile, "--yes", "--allow-high-impact"},
 			{"notification", "list"},
-			{"notification", "list", "--cursor", "1:0:0", "--per-page", "10"},
+			{"notification", "list", "--cursor", "10:0:0", "--per-page", "10"},
 			{"notification", "unread"},
 			{"notification", "mark-read", "--id", id3, "--yes"},
 			{"notification", "mark-all-read", "--yes"},
@@ -912,7 +917,7 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 		}))
 		t.Cleanup(s.Close)
 
-		cfgDir := filepath.Join(t.TempDir(), "s6-cfg")
+		cfgDir := filepath.Join(privateTempDir(t), "s6-cfg")
 		t.Setenv("PLANE_CLI_LOCAL", "rw")
 		t.Setenv("PLANE_CLI_CONFIG_DIR", cfgDir)
 		t.Setenv("PLANE_CLI_API_KEY", canary)
@@ -931,7 +936,7 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 		_ = os.WriteFile(dbFile, []byte(`{"name":"Board","project_ids":["`+approved+`"]}`), 0o600)
 		_ = os.WriteFile(wdFile, []byte(`{"title":"KPI","type":"counter","config":{"metric":"issue_count"}}`), 0o600)
 		_ = os.WriteFile(exFile, []byte(`{"provider":"csv","project_ids":["`+approved+`"]}`), 0o600)
-		_ = os.WriteFile(auFile, []byte(`{"name":"Rule1","enabled":true}`), 0o600)
+		_ = os.WriteFile(auFile, []byte(`{"name":"Rule1","enabled":false,"trigger":{"type":"issue_created"},"actions":[{"type":"notify_assignees"}]}`), 0o600)
 		_ = os.WriteFile(reFile, []byte(`{"enabled":true,"frequency":"weekly","interval":1}`), 0o600)
 		_ = os.WriteFile(whFile, []byte(`{"url":"https://webhook.example.com/hook","is_active":false}`), 0o600)
 
@@ -982,7 +987,7 @@ func TestLocalV1ControlledWriteSafetyAndS2Ops(t *testing.T) {
 		}))
 		t.Cleanup(s.Close)
 
-		cfgDir := filepath.Join(t.TempDir(), "s7-cfg")
+		cfgDir := filepath.Join(privateTempDir(t), "s7-cfg")
 		t.Setenv("PLANE_CLI_LOCAL", "rw")
 		t.Setenv("PLANE_CLI_CONFIG_DIR", cfgDir)
 		t.Setenv("PLANE_CLI_API_KEY", canary)

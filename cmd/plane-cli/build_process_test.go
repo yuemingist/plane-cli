@@ -11,12 +11,12 @@ import (
 func TestTaggedSourceBuildIdentity(t *testing.T) {
 	source := t.TempDir()
 	root := filepath.Join("..", "..")
-	for _, dir := range []string{"cmd", "internal", "scripts"} {
+	for _, dir := range []string{"cmd", "internal", "scripts", "skills/local-v1"} {
 		if err := os.CopyFS(filepath.Join(source, dir), os.DirFS(filepath.Join(root, dir))); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"go.mod", "go.sum"} {
+	for _, name := range []string{"go.mod", "go.sum", "LICENSE", "skillassets.go", "skillassets_both.go", "skillassets_controlled.go", "skillassets_readonly.go"} {
 		data, err := os.ReadFile(filepath.Join(root, name))
 		if err != nil {
 			t.Fatal(err)

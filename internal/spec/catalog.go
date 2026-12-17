@@ -43,11 +43,16 @@ type Variant struct {
 }
 
 type Flag struct {
-	Name        string `json:"name"`
-	Type        string `json:"type"`
-	Required    bool   `json:"required"`
-	Binding     string `json:"binding"`
-	Description string `json:"description"`
+	Name               string   `json:"name"`
+	Type               string   `json:"type"`
+	Required           bool     `json:"required"`
+	Binding            string   `json:"binding"`
+	Description        string   `json:"description"`
+	Default            string   `json:"default,omitempty"`
+	DefaultFrom        string   `json:"default_from,omitempty"`
+	ProfileDefaultable bool     `json:"profile_defaultable,omitempty"`
+	ExclusiveWith      []string `json:"exclusive_with,omitempty"`
+	Encoding           string   `json:"encoding,omitempty"`
 }
 
 func Load() (Catalog, error) {
@@ -231,6 +236,10 @@ func checkBinding(raw json.RawMessage, f Flag) error {
 		typeMatches = slices.Contains(types, any(f.Type))
 	}
 	bodyConvenience := parts[1] == "body" && !f.Required
+	if bodyConvenience && f.Encoding == "uuid_csv" && f.Type == "string" && schema["type"] == "array" {
+		items, _ := schema["items"].(map[string]any)
+		typeMatches = items["type"] == "string" && items["format"] == "uuid"
+	}
 	if !typeMatches || (required != f.Required && !bodyConvenience) {
 		return errors.New("flag type/requiredness differs from schema")
 	}

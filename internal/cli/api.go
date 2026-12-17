@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -15,9 +14,22 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// apiRequest is called only after the operation's complete input schema has
-// passed. No credential or network work occurs before confirmation/dry-run.
+type requestOptions struct {
+	Method      string
+	Segments    []string
+	Query       url.Values
+	Body        json.RawMessage
+	Destructive bool
+}
+
+// Keep the upstream adapter independent of the local descriptor projection.
 func apiRequest(cmd *cobra.Command, method string, segments []string, query url.Values, body json.RawMessage, destructive bool) error {
+	return sendAPIRequest(cmd, requestOptions{Method: method, Segments: segments, Query: query, Body: body, Destructive: destructive})
+}
+
+// No credential or network work occurs before confirmation/dry-run.
+func sendAPIRequest(cmd *cobra.Command, req requestOptions) error {
+	method, segments, query, body, destructive := req.Method, req.Segments, req.Query, req.Body, req.Destructive
 	r, profile, isDaily, e := effectiveSettingsWithProfile(cmd)
 	if e != nil {
 		return e
@@ -43,7 +55,9 @@ func apiRequest(cmd *cobra.Command, method string, segments []string, query url.
 	if dry {
 		if mutation && localMode() {
 			recordControlledAudit(cmd, r, profile, method, target, len(body), true, expectedUpdatedAt, "dry_run", 0, 0, "")
-			return output.Success(cmd.OutOrStdout(), commandName(cmd), controlledDryRunPayload(commandName(cmd), method, target, r.APIVersion, body, expectedUpdatedAt))
+			preview := controlledDryRunPayload(commandName(cmd), method, target, r.APIVersion, body, expectedUpdatedAt)
+			preview["policy"] = currentOperation(cmd).Policy
+			return output.Success(cmd.OutOrStdout(), commandName(cmd), preview)
 		}
 		return output.Success(cmd.OutOrStdout(), commandName(cmd), map[string]any{"method": method, "url": target, "body_present": len(body) != 0, "api_version": r.APIVersion, "requires_confirmation": destructive, "dry_run": true})
 	}
@@ -81,6 +95,9 @@ func apiRequest(cmd *cobra.Command, method string, segments []string, query url.
 		return &output.Error{Code: "configuration_error", Message: "Could not initialize API transport or CA certificates", Command: commandName(cmd), Exit: 1}
 	}
 	client.EmptySuccessStatus, _ = strconv.Atoi(cmd.Annotations["empty_success_status"])
+	if localMode() && r.APIVersion == "v1" {
+		client.LocalV1Operation = commandName(cmd)
+	}
 	if cmd.Flags().Lookup("if-match") != nil && cmd.Flags().Changed("if-match") {
 		client.IfMatch, _ = cmd.Flags().GetString("if-match")
 	}
@@ -98,6 +115,9 @@ func apiRequest(cmd *cobra.Command, method string, segments []string, query url.
 	}
 	if e != nil {
 		mapped := apiTransportError(cmd, r.APIVersion, e)
+		if localMode() {
+			transportRecovery(mapped, profile)
+		}
 		if mutation && localMode() {
 			var oe *output.Error
 			if errors.As(mapped, &oe) {
@@ -110,15 +130,30 @@ func apiRequest(cmd *cobra.Command, method string, segments []string, query url.
 		}
 		return mapped
 	}
+	partial := false
 	if localMode() {
-		if err := checkLocalResponse(cmd, response, query, r.Project); err != nil {
+		err := checkLocalResponse(cmd, response, query, r.Project)
+		if err == nil && mutation {
+			partial, err = localBulkResult(cmd, &response)
+		}
+		if err != nil {
 			if mutation {
+				var invalid *output.Error
+				if errors.As(err, &invalid) {
+					invalid.OutcomeUnknown = true
+				}
 				recordControlledAudit(cmd, r, profile, method, target, len(body), false, expectedUpdatedAt, "invalid_response", response.Status, 5, "invalid_response")
 			}
 			return err
 		}
 		if mutation {
-			recordControlledAudit(cmd, r, profile, method, target, len(body), false, expectedUpdatedAt, "completed", response.Status, 0, "")
+			outcome, exit, code := "completed", 0, ""
+			if partial {
+				outcome, exit, code = "partial", 6, "partial_failure"
+			} else if response.Status == 202 {
+				outcome = "accepted"
+			}
+			recordControlledAudit(cmd, r, profile, method, target, len(body), false, expectedUpdatedAt, outcome, response.Status, exit, code)
 		}
 	}
 	all, _ := cmd.Flags().GetBool("all")
@@ -128,16 +163,8 @@ func apiRequest(cmd *cobra.Command, method string, segments []string, query url.
 	response.Data = redactAdminResponse(cmd, response.Data)
 	format, _ := cmd.Flags().GetString("output")
 	if format == "table" {
-		var rendered bytes.Buffer
-		if e = tablePage(&rendered, response.Data, strings.Split(cmd.Annotations["table_columns"], ","), true); e != nil {
-			return &output.Error{Code: "invalid_response", Message: "Cannot render table response", Command: commandName(cmd), Exit: 5}
-		}
-		if _, e = rendered.WriteTo(cmd.OutOrStdout()); e != nil {
-			return &output.Error{Code: "output_error", Message: "Cannot deliver table result", Command: commandName(cmd), Exit: 1}
-		}
-		return nil
+		return deliverTable(cmd, response.Data)
 	}
-	partial := false
 	if !localMode() {
 		switch commandName(cmd) {
 		case "project bulk-create", "project bulk-update",

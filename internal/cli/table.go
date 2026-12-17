@@ -48,7 +48,18 @@ func tablePage(w io.Writer, data json.RawMessage, columns []string, header bool)
 		}
 		cells := make([]string, len(columns))
 		for i, key := range columns {
-			if field, exists := obj[key]; exists && field != nil {
+			field := obj[key]
+			if localMode() {
+				if parent, child, nested := strings.Cut(key, "."); nested {
+					attr, _ := obj[parent].(map[string]any)
+					field = attr[child]
+				}
+				switch field.(type) {
+				case []any, map[string]any:
+					continue
+				}
+			}
+			if field != nil {
 				if text, ok := field.(string); ok {
 					cells[i] = clean(text)
 				} else {

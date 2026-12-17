@@ -28,7 +28,6 @@ type customSpec struct {
 	QueryFlags  []string // flag names mapped to query params (snake_case)
 	PathFlags   []string // optional path flags beyond workspace+project: "id", "work-item", "type-id", "property-id"
 	BodyFlags   []spec.Flag
-	BodySchema  string
 	RequireBody bool
 	AllowAll    bool // allow --all/--max-pages pagination
 }
@@ -62,7 +61,6 @@ var s3AndS4CustomSpecs = []customSpec{
 		Summary: "【受控写】关联或解除工作项里程碑", SideEffect: "write",
 		Method: http.MethodPut, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/work-items/{work_item_id}/milestone/",
 		ResponseFmt: "any", ExpectedOK: []int{200}, PathFlags: []string{"work-item"}, RequireBody: true,
-		BodySchema: `{"type":"object","properties":{"milestone_id":{"type":["string","null"]}},"required":["milestone_id"],"additionalProperties":false}`,
 	},
 
 	// S4.1: Work item types, Epics & Workflows
@@ -146,7 +144,7 @@ var s3AndS4CustomSpecs = []customSpec{
 		Path: []string{"epic", "update"}, Handler: "epic-update",
 		Summary: "【受控写】更新批准项目指定 Epic", SideEffect: "write",
 		Method: http.MethodPatch, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/epics/{id}/",
-		ResponseFmt: "object", ExpectedOK: []int{200}, PathFlags: []string{"id"}, RequireBody: true,
+		ResponseFmt: "void", ExpectedOK: []int{204}, PathFlags: []string{"id"}, RequireBody: true,
 	},
 	{
 		Path: []string{"epic", "delete"}, Handler: "epic-delete",
@@ -611,7 +609,7 @@ var s5CustomSpecs = []customSpec{
 		Path: []string{"search", "results"}, Handler: "search-results",
 		Summary: "在工作区执行分页高级搜索查询", SideEffect: "read",
 		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/search/results/",
-		ResponseFmt: "any", ExpectedOK: []int{200}, QueryFlags: []string{"search", "cursor", "per-page"}, AllowAll: true,
+		ResponseFmt: "page", ExpectedOK: []int{200}, QueryFlags: []string{"search", "cursor", "per-page"}, AllowAll: true,
 	},
 	{
 		Path: []string{"saved-view", "list"}, Handler: "saved-view-list",
@@ -919,16 +917,9 @@ func buildCustomDescriptor(sp customSpec) spec.Command {
 		reqFlags = append(reqFlags, pf)
 	}
 	queryProps := map[string]any{}
-	for _, qf := range sp.QueryFlags {
-		qKey := strings.ReplaceAll(qf, "-", "_")
-		fType := "string"
-		if qf == "per-page" || qf == "limit" {
-			fType = "integer"
-			queryProps[qKey] = map[string]any{"type": "integer", "minimum": 1, "maximum": 100}
-		} else {
-			queryProps[qKey] = map[string]any{"type": "string", "minLength": 1}
-		}
-		allFlags = append(allFlags, spec.Flag{Name: qf, Type: fType, Binding: "/query/" + qKey, Description: "查询参数 " + qKey})
+	for _, q := range customQueries(sp) {
+		allFlags = append(allFlags, q.flag())
+		queryProps[q.WireKey] = q.Schema
 	}
 	if sp.AllowAll {
 		allFlags = append(allFlags,
@@ -940,31 +931,32 @@ func buildCustomDescriptor(sp customSpec) spec.Command {
 	}
 	if sp.SideEffect == "write" {
 		allFlags = append(allFlags,
-			spec.Flag{Name: "body-file", Type: "string", Binding: "/flags/body-file", Description: "JSON 请求体文件路径"},
 			spec.Flag{Name: "dry-run", Type: "boolean", Binding: "/flags/dry-run", Description: "仅预览请求目标，不发送网络请求"},
 			spec.Flag{Name: "yes", Type: "boolean", Binding: "/flags/yes", Description: "显式确认执行受控写操作"},
-			spec.Flag{Name: "if-unmodified-since", Type: "string", Binding: "/flags/if-unmodified-since", Description: "乐观并发前置校验"},
-			spec.Flag{Name: "if-match", Type: "string", Binding: "/flags/if-match", Description: "并发版本匹配头（If-Match）"},
 		)
-		flagProps["body-file"] = map[string]any{"type": "string"}
 		flagProps["dry-run"] = map[string]any{"type": "boolean"}
 		flagProps["yes"] = map[string]any{"type": "boolean"}
-		flagProps["if-unmodified-since"] = map[string]any{"type": "string", "minLength": 1}
-		flagProps["if-match"] = map[string]any{"type": "string", "minLength": 1}
+		if sp.Method == http.MethodDelete {
+			sp.SideEffect = "destructive"
+		}
 	}
 	allFlags = append(allFlags, sp.BodyFlags...)
 
-	bodySchema := sp.BodySchema
-	if bodySchema == "" {
-		bodySchema = `{"type":"object","additionalProperties":true}`
+	props := fields{"arguments": fields{"type": "array", "maxItems": 0}, "flags": object(flagProps, reqFlags...), "query": object(queryProps)}
+	required := []string{"arguments", "flags"}
+	if body := customBodySchema(strings.Join(sp.Path, " ")); body != nil {
+		props["body"] = body
+		flagProps["body-file"] = fields{"type": "string", "minLength": 1}
+		allFlags = append(allFlags, spec.Flag{Name: "body-file", Type: "string", Binding: "/flags/body-file", Description: "完整 JSON 请求体文件路径或 -"})
+		if sp.RequireBody {
+			required = append(required, "body")
+		}
 	}
-	flagsJSON, _ := json.Marshal(flagProps)
-	reqJSON, _ := json.Marshal(reqFlags)
-	queryJSON, _ := json.Marshal(queryProps)
-	schemaText := fmt.Sprintf(
-		`{"type":"object","properties":{"arguments":{"type":"array","maxItems":0},"flags":{"type":"object","properties":%s,"required":%s,"additionalProperties":false},"query":{"type":"object","properties":%s,"additionalProperties":false},"body":%s},"required":["arguments","flags"],"additionalProperties":false}`,
-		string(flagsJSON), string(reqJSON), string(queryJSON), bodySchema,
-	)
+	pagination := "none"
+	if sp.AllowAll {
+		pagination = "v1"
+	}
+	schemaText, _ := json.Marshal(object(props, required...))
 
 	return spec.Command{
 		Path:       sp.Path,
@@ -978,7 +970,8 @@ func buildCustomDescriptor(sp customSpec) spec.Command {
 				Route:        sp.Route,
 				ResponseKind: "native",
 				Flags:        allFlags,
-				Schema:       json.RawMessage(schemaText),
+				Schema:       schemaText,
+				Pagination:   pagination,
 			},
 		},
 	}
@@ -1057,32 +1050,34 @@ func localCustomHandlers() map[string]handler {
 					query.Set(k, fmt.Sprint(v))
 				}
 			}
-			paginateAll := false
-			if specCopy.AllowAll {
-				if allVal, ok := flags["all"].(bool); ok {
-					paginateAll = allVal
+			if specCopy.Handler == "notification-list" {
+				all, _ := flags["all"].(bool)
+				var err error
+				query, err = notificationQuery(cmd, query, all)
+				if err != nil {
+					return err
 				}
 			}
-			return apiRequest(cmd, specCopy.Method, resolveCustomSegments(specCopy, flags), query, body, paginateAll)
+			return sendAPIRequest(cmd, requestOptions{Method: specCopy.Method, Segments: resolveCustomSegments(specCopy, flags), Query: query, Body: body, Destructive: specCopy.Method == http.MethodDelete})
 		}
 	}
 	return handlers
 }
 
 func localCustomCheckRequest(cmd *cobra.Command, r config.Resolved, method, basePrefix, uPath string, q url.Values, body []byte) (bool, error) {
-	name := commandName(cmd)
-	sp, ok := findCustomSpec(name)
-	if !ok {
+	op := currentOperation(cmd)
+	if op == nil || op.Custom == nil {
 		return false, nil
 	}
+	sp := op.Custom
 	denied := usageError(cmd, "请求超出批准的本机 v1 安全范围，已拦截且未发送网络请求")
 	if method != sp.Method {
 		return true, denied
 	}
-	if sp.RequireBody && len(body) == 0 {
+	if op.BodyMode == "required" && len(body) == 0 {
 		return true, denied
 	}
-	if method == http.MethodGet && len(body) != 0 {
+	if op.BodyMode == "none" && len(body) != 0 {
 		return true, denied
 	}
 
@@ -1111,8 +1106,8 @@ func localCustomCheckRequest(cmd *cobra.Command, r config.Resolved, method, base
 	}
 
 	allowedQuery := make([]string, 0, len(sp.QueryFlags))
-	for _, qf := range sp.QueryFlags {
-		allowedQuery = append(allowedQuery, strings.ReplaceAll(qf, "-", "_"))
+	for _, binding := range customQueries(*sp) {
+		allowedQuery = append(allowedQuery, binding.WireKey)
 	}
 	for key, values := range q {
 		allowed := false
@@ -1131,24 +1126,19 @@ func localCustomCheckRequest(cmd *cobra.Command, r config.Resolved, method, base
 
 func localCustomValidateResponse(cmd *cobra.Command, response httpx.Response, project string, query url.Values) (bool, error) {
 	name := commandName(cmd)
-	sp, ok := findCustomSpec(name)
-	if !ok {
+	op := currentOperation(cmd)
+	if op == nil || op.Custom == nil {
 		return false, nil
 	}
 	invalid := &output.Error{Code: "invalid_response", Message: "Unexpected local v1 response or project", Command: name, Exit: 5, APIVersion: "v1", HTTPStatus: response.Status}
-	statusOK := false
-	for _, code := range sp.ExpectedOK {
-		if response.Status == code {
-			statusOK = true
-			break
+	switch op.Shape {
+	case "void":
+		trimmed := bytes.TrimSpace(response.Data)
+		if len(trimmed) != 0 && !bytes.Equal(trimmed, []byte("null")) {
+			return true, invalid
 		}
-	}
-	if !statusOK {
-		return true, invalid
-	}
-
-	switch sp.ResponseFmt {
-	case "void", "any":
+		return true, nil
+	case "any", "bulk_copy", "bulk_transfer", "bulk_edit":
 		return true, nil
 	case "object":
 		var obj struct {
@@ -1169,22 +1159,14 @@ func localCustomValidateResponse(cmd *cobra.Command, response httpx.Response, pr
 			return true, invalid
 		}
 		return true, nil
-	case "page":
-		var page map[string]json.RawMessage
-		if json.Unmarshal(response.Data, &page) != nil || page["results"] == nil {
-			return true, invalid
-		}
-		if _, _, err := nextPage(page, "v1", query); err != nil {
-			return true, invalid
-		}
-		return true, nil
-	case "array_or_page":
+	case "page", "array_or_page":
 		trimmed := bytes.TrimSpace(response.Data)
-		if len(trimmed) > 0 && trimmed[0] == '[' {
+		all, _ := cmd.Flags().GetBool("all")
+		if op.Shape == "array_or_page" && !all && len(trimmed) > 0 && trimmed[0] == '[' {
 			return true, nil
 		}
 		var page map[string]json.RawMessage
-		if json.Unmarshal(response.Data, &page) != nil || page["results"] == nil {
+		if json.Unmarshal(response.Data, &page) != nil || !bytes.HasPrefix(bytes.TrimSpace(page["results"]), []byte("[")) {
 			return true, invalid
 		}
 		if _, _, err := nextPage(page, "v1", query); err != nil {
@@ -1192,6 +1174,6 @@ func localCustomValidateResponse(cmd *cobra.Command, response httpx.Response, pr
 		}
 		return true, nil
 	default:
-		return true, nil
+		return true, invalid
 	}
 }
