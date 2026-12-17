@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/foae/plane-cli/v2/internal/config"
@@ -357,6 +358,284 @@ var s3AndS4CustomSpecs = []customSpec{
 	},
 }
 
+var anchorRE = regexp.MustCompile(`^[A-Za-z0-9_-]{4,128}$`)
+
+func init() {
+	s3AndS4CustomSpecs = append(s3AndS4CustomSpecs, s5CustomSpecs...)
+}
+
+var s5CustomSpecs = []customSpec{
+	// S5.1: Search, Views & Space Published Snapshots (W16)
+	{
+		Path: []string{"search", "global"}, Handler: "search-global",
+		Summary: "在工作区执行全局快速检索", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/search/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, QueryFlags: []string{"search"},
+	},
+	{
+		Path: []string{"search", "results"}, Handler: "search-results",
+		Summary: "在工作区执行分页高级搜索查询", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/search/results/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, QueryFlags: []string{"search", "cursor", "per-page"}, AllowAll: true,
+	},
+	{
+		Path: []string{"saved-view", "list"}, Handler: "saved-view-list",
+		Summary: "列出批准项目的保存视图列表", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/views/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"saved-view", "get"}, Handler: "saved-view-get",
+		Summary: "读取批准项目保存视图详情", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/views/{id}/",
+		ResponseFmt: "object", ExpectedOK: []int{200}, PathFlags: []string{"id"},
+	},
+	{
+		Path: []string{"saved-view", "create"}, Handler: "saved-view-create",
+		Summary: "【受控写】在批准项目创建保存视图", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/views/",
+		ResponseFmt: "object", ExpectedOK: []int{201}, RequireBody: true,
+	},
+	{
+		Path: []string{"saved-view", "update"}, Handler: "saved-view-update",
+		Summary: "【受控写】更新批准项目保存视图", SideEffect: "write",
+		Method: http.MethodPatch, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/views/{id}/",
+		ResponseFmt: "object", ExpectedOK: []int{200}, PathFlags: []string{"id"}, RequireBody: true,
+	},
+	{
+		Path: []string{"saved-view", "delete"}, Handler: "saved-view-delete",
+		Summary: "【受控写】删除批准项目保存视图", SideEffect: "write",
+		Method: http.MethodDelete, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/views/{id}/",
+		ResponseFmt: "void", ExpectedOK: []int{204}, PathFlags: []string{"id"},
+	},
+	{
+		Path: []string{"saved-view", "share-get"}, Handler: "saved-view-share-get",
+		Summary: "查看保存视图共享成员列表", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/views/{view_id}/members/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, PathFlags: []string{"view-id"},
+	},
+	{
+		Path: []string{"saved-view", "share-set"}, Handler: "saved-view-share-set",
+		Summary: "【受控写】设置保存视图共享成员集合", SideEffect: "write",
+		Method: http.MethodPut, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/views/{view_id}/members/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, PathFlags: []string{"view-id"}, RequireBody: true,
+	},
+	{
+		Path: []string{"saved-view", "publish-get"}, Handler: "saved-view-publish-get",
+		Summary: "查看保存视图对外发布状态与锚点", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/views/{view_id}/publish/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, PathFlags: []string{"view-id"},
+	},
+	{
+		Path: []string{"saved-view", "publish"}, Handler: "saved-view-publish",
+		Summary: "【受控写】发布保存视图对外只读快照（W16）", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/views/{view_id}/publish/",
+		ResponseFmt: "any", ExpectedOK: []int{200, 201}, PathFlags: []string{"view-id"},
+	},
+	{
+		Path: []string{"saved-view", "unpublish"}, Handler: "saved-view-unpublish",
+		Summary: "【受控写】撤销保存视图对外发布快照", SideEffect: "write",
+		Method: http.MethodDelete, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/views/{view_id}/publish/",
+		ResponseFmt: "any", ExpectedOK: []int{200, 204}, PathFlags: []string{"view-id"},
+	},
+	{
+		Path: []string{"workspace-view", "list"}, Handler: "workspace-view-list",
+		Summary: "列出工作区级视图列表", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/views/",
+		ResponseFmt: "array", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"workspace-view", "create"}, Handler: "workspace-view-create",
+		Summary: "【受控写】创建工作区级视图", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/views/",
+		ResponseFmt: "object", ExpectedOK: []int{200, 201}, RequireBody: true,
+	},
+	{
+		Path: []string{"published-view", "get-meta"}, Handler: "published-view-get-meta",
+		Summary: "按锚点读取 Space 公开视图快照元信息", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/public/anchor/{anchor}/view/meta/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, PathFlags: []string{"anchor"},
+	},
+	{
+		Path: []string{"published-view", "list-items"}, Handler: "published-view-list-items",
+		Summary: "按锚点读取 Space 公开视图快照工作项", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/public/anchor/{anchor}/view/issues/",
+		ResponseFmt: "page", ExpectedOK: []int{200}, PathFlags: []string{"anchor"}, QueryFlags: []string{"cursor", "per-page"}, AllowAll: true,
+	},
+
+	// S5.2: Read-only Pages/Wiki metadata & W06 Templates (strictly under 2.6 gate)
+	{
+		Path: []string{"page", "list"}, Handler: "page-list",
+		Summary: "只读列出批准项目的页面元数据（受 2.6 门禁保护）", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/pages/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"page", "get"}, Handler: "page-get",
+		Summary: "只读获取指定页面元数据详情", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/pages/{page_id}/",
+		ResponseFmt: "object", ExpectedOK: []int{200}, PathFlags: []string{"page-id"},
+	},
+	{
+		Path: []string{"page", "summary"}, Handler: "page-summary",
+		Summary: "只读读取项目页面计数摘要", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/pages-summary/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"wiki", "list-pages"}, Handler: "wiki-list-pages",
+		Summary: "只读列出工作区 Wiki 页面元数据", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/wiki/pages/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"wiki", "list-collections"}, Handler: "wiki-list-collections",
+		Summary: "只读列出批准项目 Wiki 合集", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/wiki/collections/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"wiki", "tree"}, Handler: "wiki-tree",
+		Summary: "只读获取批准项目 Wiki 目录树", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/wiki/tree/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"page-template", "list"}, Handler: "page-template-list",
+		Summary: "列出批准项目的页面模板（W06）", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/page-templates/",
+		ResponseFmt: "array", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"page-template", "create"}, Handler: "page-template-create",
+		Summary: "【受控写】在批准项目新建页面模板（W06）", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/page-templates/",
+		ResponseFmt: "object", ExpectedOK: []int{201}, RequireBody: true,
+	},
+	{
+		Path: []string{"page-template", "instantiate"}, Handler: "page-template-instantiate",
+		Summary: "【受控写】从页面模板实例化页面（受 2.6 版本门禁保护）", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/page-templates/{template_id}/instantiate/",
+		ResponseFmt: "object", ExpectedOK: []int{200, 201}, PathFlags: []string{"template-id"}, RequireBody: true,
+	},
+	{
+		Path: []string{"project-template", "list"}, Handler: "project-template-list",
+		Summary: "列出工作区级项目模板（W06）", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/project-templates/",
+		ResponseFmt: "array", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"project-template", "create"}, Handler: "project-template-create",
+		Summary: "【受控写】新建工作区级项目模板（W06）", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/project-templates/",
+		ResponseFmt: "object", ExpectedOK: []int{201}, RequireBody: true,
+	},
+	{
+		Path: []string{"project-template", "instantiate"}, Handler: "project-template-instantiate",
+		Summary: "【受控写】从项目模板实例化新项目（W06）", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/project-templates/{template_id}/instantiate/",
+		ResponseFmt: "any", ExpectedOK: []int{201}, PathFlags: []string{"template-id"}, RequireBody: true,
+	},
+
+	// S5.3: Notifications, Preferences, Reminders & User Settings
+	{
+		Path: []string{"notification", "list"}, Handler: "notification-list",
+		Summary: "分页列出当前用户的收件箱通知", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/users/notifications/",
+		ResponseFmt: "page", ExpectedOK: []int{200}, QueryFlags: []string{"cursor", "per-page"}, AllowAll: true,
+	},
+	{
+		Path: []string{"notification", "unread"}, Handler: "notification-unread",
+		Summary: "读取当前用户的未读通知计数摘要", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/users/notifications/unread/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"notification", "mark-read"}, Handler: "notification-mark-read",
+		Summary: "【受控写】标记指定通知为已读", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/users/notifications/{id}/read/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, PathFlags: []string{"id"},
+	},
+	{
+		Path: []string{"notification", "mark-unread"}, Handler: "notification-mark-unread",
+		Summary: "【受控写】标记指定通知为未读", SideEffect: "write",
+		Method: http.MethodDelete, Route: "/api/v1/workspaces/{workspace_slug}/users/notifications/{id}/read/",
+		ResponseFmt: "any", ExpectedOK: []int{200, 204}, PathFlags: []string{"id"},
+	},
+	{
+		Path: []string{"notification", "archive"}, Handler: "notification-archive",
+		Summary: "【受控写】归档指定通知", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/users/notifications/{id}/archive/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, PathFlags: []string{"id"},
+	},
+	{
+		Path: []string{"notification", "mark-all-read"}, Handler: "notification-mark-all-read",
+		Summary: "【受控写】将工作区所有未读通知标为已读", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/users/notifications/mark-all-read/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"notification", "default-view-get"}, Handler: "notification-default-view-get",
+		Summary: "读取当前用户收件箱默认视图偏好", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/users/notifications/default-view/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"notification", "default-view-set"}, Handler: "notification-default-view-set",
+		Summary: "【受控写】更新当前用户收件箱默认视图偏好", SideEffect: "write",
+		Method: http.MethodPatch, Route: "/api/v1/workspaces/{workspace_slug}/users/notifications/default-view/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, RequireBody: true,
+	},
+	{
+		Path: []string{"notification", "default-view-reset"}, Handler: "notification-default-view-reset",
+		Summary: "【受控写】重置当前用户收件箱默认视图偏好", SideEffect: "write",
+		Method: http.MethodPost, Route: "/api/v1/workspaces/{workspace_slug}/users/notifications/default-view/reset/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"notification", "preference-get"}, Handler: "notification-preference-get",
+		Summary: "读取个人通知渠道偏好", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/users/me/notification-preferences/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"notification", "preference-set"}, Handler: "notification-preference-set",
+		Summary: "【受控写】更新个人通知渠道偏好", SideEffect: "write",
+		Method: http.MethodPatch, Route: "/api/v1/users/me/notification-preferences/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, RequireBody: true,
+	},
+	{
+		Path: []string{"user", "settings"}, Handler: "user-settings",
+		Summary: "读取当前用户账户与默认工作区设置", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/users/me/settings/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"user", "profile-get"}, Handler: "user-profile-get",
+		Summary: "读取当前用户个人资料设置", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/users/me/profile/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"user", "profile-set"}, Handler: "user-profile-set",
+		Summary: "【受控写】更新当前用户个人资料设置", SideEffect: "write",
+		Method: http.MethodPatch, Route: "/api/v1/users/me/profile/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, RequireBody: true,
+	},
+	{
+		Path: []string{"reminder", "get"}, Handler: "reminder-get",
+		Summary: "读取项目截止日期提醒配置（N03，管理员）", SideEffect: "read",
+		Method: http.MethodGet, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/due-date-reminder-settings/",
+		ResponseFmt: "any", ExpectedOK: []int{200},
+	},
+	{
+		Path: []string{"reminder", "set"}, Handler: "reminder-set",
+		Summary: "【受控写】更新项目截止日期提醒配置（N03，管理员）", SideEffect: "write",
+		Method: http.MethodPatch, Route: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/due-date-reminder-settings/",
+		ResponseFmt: "any", ExpectedOK: []int{200}, RequireBody: true,
+	},
+}
+
 func findCustomSpec(name string) (customSpec, bool) {
 	for _, sp := range s3AndS4CustomSpecs {
 		if strings.Join(sp.Path, " ") == name {
@@ -396,8 +675,12 @@ func buildCustomDescriptor(sp customSpec) spec.Command {
 		reqFlags = append(reqFlags, "project")
 	}
 	for _, pf := range sp.PathFlags {
-		allFlags = append(allFlags, spec.Flag{Name: pf, Type: "string", Required: true, Binding: "/flags/" + pf, Description: "目标资源 UUID"})
-		flagProps[pf] = map[string]any{"type": "string", "minLength": 36}
+		allFlags = append(allFlags, spec.Flag{Name: pf, Type: "string", Required: true, Binding: "/flags/" + pf, Description: "目标资源标识"})
+		if pf == "anchor" {
+			flagProps[pf] = map[string]any{"type": "string", "minLength": 4}
+		} else {
+			flagProps[pf] = map[string]any{"type": "string", "minLength": 36}
+		}
 		reqFlags = append(reqFlags, pf)
 	}
 	queryProps := map[string]any{}
@@ -493,6 +776,14 @@ func resolveCustomSegments(sp customSpec, flags map[string]any) []string {
 			out = append(out, flags["type-id"].(string))
 		case "{property_id}":
 			out = append(out, flags["property-id"].(string))
+		case "{view_id}":
+			out = append(out, flags["view-id"].(string))
+		case "{page_id}":
+			out = append(out, flags["page-id"].(string))
+		case "{template_id}":
+			out = append(out, flags["template-id"].(string))
+		case "{anchor}":
+			out = append(out, flags["anchor"].(string))
 		default:
 			out = append(out, part)
 		}
@@ -557,7 +848,11 @@ func localCustomCheckRequest(cmd *cobra.Command, r config.Resolved, method, base
 	}
 	for _, pf := range sp.PathFlags {
 		val, _ := cmd.Flags().GetString(pf)
-		if !itemID.MatchString(val) {
+		if pf == "anchor" {
+			if !anchorRE.MatchString(val) {
+				return true, denied
+			}
+		} else if !itemID.MatchString(val) {
 			return true, denied
 		}
 		placeholder := "{" + strings.ReplaceAll(pf, "-", "_") + "}"
